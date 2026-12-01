@@ -19,8 +19,9 @@ export const LIMITS = {
   maxSteps: 6,
   maxOutputTokens: 800,
   maxTokensPerRun: 20_000,
-  callTimeoutMs: 420_000,
-  runTimeoutMs: 45 * 60_000,
+  // A session lives 1200s on chain. Giving up earlier throws away a call that is still paid for.
+  callTimeoutMs: 900_000,
+  runTimeoutMs: 100 * 60_000,
 }
 export const DEFAULT_DAILY_CAP = 10
 export const MIN_DAILY_CAP = 0.5
