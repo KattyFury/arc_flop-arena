@@ -6,7 +6,7 @@ import { processPending } from './certificates'
 import { createEoaWallet, ensureVerifierWallet, signerMode } from './wallets'
 import { getAspect } from './aspects/math'
 import type { Difficulty } from './aspects/types'
-import { claimRefill, ensureWallet, paceWaitSeconds, refreshBalance, walletState } from './flop'
+import { claimRefill, ensureWallet, paceWaitSeconds, recoverEscrow, refreshBalance, walletState } from './flop'
 import { isOpen, postBatch, revealClosed } from './problems'
 import { dropClosedWork, hooks, newRun, pump, recoverRuns, resumeOwner } from './queue'
 import { MAX_ATTEMPTS_PER_PROBLEM } from './runner'
@@ -18,7 +18,7 @@ const MAX_INFRA_FAILURES = 3
 const BALANCE_REFRESH_MS = 5 * 60_000
 const KEEP_UNSCORED_RUNS = 100
 
-const state = singleton('scheduler', () => ({ timer: null as ReturnType<typeof setInterval> | null, recovered: false, ticking: false, refilling: false, checking: false }))
+const state = singleton('scheduler', () => ({ timer: null as ReturnType<typeof setInterval> | null, recovered: false, ticking: false, refilling: false, checking: false, lastRecovery: 0 }))
 
 function ensureDailyBatch() {
   const d = db()
@@ -128,6 +128,10 @@ function payingOwners(): string[] {
 
 /** Notices top-ups and resumes parked work. Runs in the background: the chain RPC is slow. */
 async function checkWallets() {
+  if (now() - state.lastRecovery >= BALANCE_REFRESH_MS) {
+    state.lastRecovery = now()
+    for (const u of Object.values(db().users)) if (u.flop?.openChannels?.length) await recoverEscrow(u.address)
+  }
   for (const o of payingOwners()) {
     const w = await ensureWallet(o)
     if (now() - (w.balanceAt ?? 0) >= BALANCE_REFRESH_MS) await refreshBalance(o)

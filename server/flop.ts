@@ -11,7 +11,7 @@
 import * as chain from './flop-chain'
 import { env } from './env'
 import { checkMiner } from './miner-check'
-import { db, now, save, type FlopWalletRec, type WalletState } from './store'
+import { db, flush, now, save, type FlopWalletRec, type WalletState } from './store'
 import { decryptSecret, encryptSecret, singleton } from './util'
 
 export const MODEL = 'qwen/qwen3-8b'
@@ -290,18 +290,25 @@ async function paidCall(owner: string, req: { messages: ChatMsg[]; maxTokens: nu
   }
   try {
     const maxTokens = Math.min(LIMITS.maxOutputTokens, req.maxTokens)
+    let channelId = ''
+    const onChannel = (id: string) => {
+      channelId = id
+      w.openChannels = [...(w.openChannels ?? []), id]
+      flush() // must survive a crash
+    }
     const r = await withTimeout(
-      chain.runSession(secretOf(w), { ...m, model: MODEL, messages: req.messages, maxTokens }),
+      chain.runSession(secretOf(w), { ...m, model: MODEL, messages: req.messages, maxTokens, onChannel }),
       LIMITS.callTimeoutMs,
       `The miner did not finish within ${LIMITS.callTimeoutMs / 1000}s`,
     )
     health.failures = 0
+    w.openChannels = w.openChannels?.filter((id) => id !== channelId)
     const flop = await settle(true)
     const promptTokens = r.promptTokens || estimateTokens(req.messages)
     const completionTokens = r.completionTokens || Math.ceil(r.content.length / 4)
     return { content: r.content, promptTokens, completionTokens, totalTokens: promptTokens + completionTokens, flop }
   } catch (e) {
-    const message = (e as Error).message.slice(0, 240)
+    const message = `${(e as Error).message.slice(0, 200)} (last step: ${chain.lastMinerStep(m.endpoint)})`
     const paid = await settle(false, /did not finish within/.test(message))
     // Proven unpaid (the balance did not move) is usually a chain or network blip: wait less.
     const wait = paid === 0 ? PAUSE_UNPAID_MS : PAUSE_MS
@@ -435,4 +442,30 @@ export async function claimRefill(owner: string, force = false): Promise<string>
   }
   save()
   return f.last.text
+}
+
+// ---- escrow recovery -------------------------------------------------------
+
+/** Takes back the escrow of sessions that never settled. Shares the wallet's queue so transactions cannot collide. */
+export async function recoverEscrow(owner: string): Promise<void> {
+  const w = walletOf(owner)
+  if (!w?.openChannels?.length) return
+  const mine = gate(`w:${owner}`, 1)
+  await mine.acquire()
+  try {
+    for (const id of [...w.openChannels]) {
+      try {
+        const result = await withTimeout(chain.recoverChannel(secretOf(w), id), 240_000, 'Escrow recovery timed out')
+        if (result === 'waiting') continue
+        w.openChannels = w.openChannels.filter((x) => x !== id)
+        save()
+        console.log(`[flop] channel ${id.slice(0, 12)} ${result}`)
+        await refreshBalance(owner)
+      } catch (e) {
+        console.error(`[flop] could not recover channel ${id.slice(0, 12)}: ${(e as Error).message.slice(0, 200)}`)
+      }
+    }
+  } finally {
+    mine.release()
+  }
 }

@@ -19,6 +19,8 @@ export interface SessionRequest {
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>
   maxTokens: number
   escrowFlop: number
+  /** Called with the channel id before the opening transaction, so locked escrow can always be reclaimed. */
+  onChannel?: (channelId: string) => void
 }
 export interface SessionReply {
   content: string
@@ -111,6 +113,7 @@ export async function runSession(secret: FlopSecret, req: SessionRequest): Promi
     return { content: j.choices[0].message.content, promptTokens: j.usage?.prompt_tokens ?? 0, completionTokens: j.usage?.completion_tokens ?? 0 }
   }
   const { sdk, client } = await connect(pair)
+  traceMiner(req.endpoint)
   const res = await sdk.runDirectSession({
     api: client.api,
     signer: client.signer,
@@ -120,7 +123,9 @@ export async function runSession(secret: FlopSecret, req: SessionRequest): Promi
     messages: req.messages,
     maxTokens: req.maxTokens,
     maxFlop: BigInt(Math.round(req.escrowFlop * 1e6)) * WEI_PER_MICRO,
-    via: 'auto',
+    // Force-open: the route that works with a 0.1 FLOP escrow, and the one that reports the channel id up front.
+    via: 'force',
+    onPrepared: async (intent: { channelId: string }) => req.onChannel?.(intent.channelId),
   })
   const receipt = (res.receipts?.[0] ?? {}) as unknown as { promptTokens?: unknown; completionTokens?: unknown }
   return { content: res.reply, promptTokens: Number(receipt.promptTokens ?? 0), completionTokens: Number(receipt.completionTokens ?? 0) }
@@ -154,4 +159,67 @@ export async function claimFaucet(secret: FlopSecret, nonce: string): Promise<Cl
     text: String(r.error || r.status || r.outcome || '').slice(0, 240),
     tx: r.txHash ?? '',
   }
+}
+
+const traced = singleton('flopTrace', () => ({ origins: new Set<string>(), installed: false, last: new Map<string, string>() }))
+
+/** The last request sent to a miner and what came back: shows where a stuck session stopped. */
+export const lastMinerStep = (endpoint: string) => traced.last.get(new URL(endpoint).origin) ?? 'no request reached the miner step'
+
+/** Logs method, path, status and time for requests to the miner. Never bodies or headers. */
+function traceMiner(endpoint: string) {
+  traced.origins.add(new URL(endpoint).origin)
+  if (traced.installed) return
+  traced.installed = true
+  const original = globalThis.fetch
+  globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url)
+    if (!traced.origins.has(url.origin)) return original(input, init)
+    const label = `${init?.method ?? 'GET'} ${url.pathname}`
+    const t = Date.now()
+    const note = (result: string) => {
+      traced.last.set(url.origin, `${label} ${result}`)
+      console.log(`[miner] ${label} ${result}`)
+    }
+    note('sent')
+    try {
+      const res = await original(input, init)
+      note(`-> ${res.status} in ${Date.now() - t}ms`)
+      return res
+    } catch (e) {
+      note(`failed after ${Date.now() - t}ms: ${(e as Error).message.slice(0, 120)}`)
+      throw e
+    }
+  }) as typeof fetch
+}
+
+export type Recovery = 'closed' | 'waiting' | 'refunded'
+
+/** Reclaims the escrow of an unfinished session once the chain allows it. */
+export async function recoverChannel(secret: FlopSecret, channelId: string): Promise<Recovery> {
+  if (isMock()) return 'closed'
+  const pair = await pairOf(secret)
+  const { client } = await connect(pair)
+  const api = client.api
+  const raw = (await api.query.computeChannel.channels(channelId)) as unknown as { toJSON(): unknown }
+  const channel = raw.toJSON() as { state?: string; openedAt?: number; sla?: { maxDuration?: number } } | null
+  if (!channel || (channel.state !== 'Open' && channel.state !== 'PendingAck')) return 'closed'
+  const head = (await api.rpc.chain.getHeader()).number.toNumber()
+  // A little past the deadline, so the call is not rejected as early.
+  if (head <= Number(channel.openedAt) + Number(channel.sla?.maxDuration ?? 1200) + 20) return 'waiting'
+  const tx = channel.state === 'Open' ? api.tx.computeChannel.timeout(channelId) : api.tx.computeChannel.expireForceOpen(channelId)
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Refund was not confirmed in time')), 180_000)
+    tx.signAndSend(pair, ({ status, dispatchError }) => {
+      if (dispatchError) {
+        clearTimeout(timer)
+        const m = dispatchError.isModule ? api.registry.findMetaError(dispatchError.asModule) : null
+        reject(new Error(`Refund rejected: ${m ? `${m.section}.${m.name}` : dispatchError.toString()}`))
+      } else if (status.isInBlock || status.isFinalized) {
+        clearTimeout(timer)
+        resolve()
+      }
+    }).catch(reject)
+  })
+  return 'refunded'
 }

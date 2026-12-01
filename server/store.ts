@@ -19,6 +19,8 @@ export interface FlopWalletRec {
   faucet: { nonce?: string; nextAt?: number; last?: { at: number; outcome: string; text: string }; grants: Array<{ at: number; amount: number | null; tx: string }> }
   pausedUntil: number
   pauseReason?: string
+  /** Sessions that did not settle yet; their escrow is reclaimed after the channel's time limit. */
+  openChannels?: string[]
   balance?: number
   balanceAt?: number
   balanceError?: string

@@ -36,6 +36,7 @@ try {
 } catch (e) {
   console.log(stamp(), 'STOPPED:', (e as Error).message)
 }
+console.log('channels still locked (reclaim with scripts/flop-recover.ts):', walletOf(owner)!.openChannels ?? [])
 console.log(stamp(), 'spent', spentToday(walletOf(owner)!), 'balance', await refreshBalance(owner))
 flush()
 process.exit(0)
