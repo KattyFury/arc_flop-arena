@@ -10,7 +10,7 @@
  */
 import * as chain from './flop-chain'
 import { env } from './env'
-import { checkMiner } from './miner-check'
+import { checkMiner, discoverMiners, type MinerChoice } from './miner-check'
 import { db, flush, now, save, type FlopWalletRec, type WalletState } from './store'
 import { decryptSecret, encryptSecret, singleton } from './util'
 
@@ -33,12 +33,17 @@ const FEE_FLOP = 0.0085
 /** How much of the daily cap may be spent right away; the rest opens up as the day goes on. */
 const PACE_BURST = 1.5
 
-export const miner = () => ({
-  miner: env('FLOP_MINER') || '5Hp8CSPJt8L5c7dWtJ2ewfCLMEjzZXkb4jaDXqzXvuQUcpWP',
-  endpoint: env('FLOP_MINER_ENDPOINT') || 'https://flop.ultimateprod.com',
-  escrowFlop: 0.1,
-})
-export const callCost = () => miner().escrowFlop + FEE_FLOP
+const ESCROW_FLOP = 0.1
+/** Served a paid call at this escrow on 2026-12-02. */
+const DEFAULT_MINER: MinerChoice = { miner: '5E7kqJ6wFEMJpxLwzDDsm2otMaJqL747QtsKgYds8tZtxB6a', endpoint: 'https://flop-testnet-m01.frbl.ai' }
+const picked = singleton('flopMiner', () => ({ choice: null as MinerChoice | null, badUntil: new Map<string, number>(), checkedAt: 0 }))
+/** FLOP_MINER pins one miner. Otherwise the app moves to another one when the current miner stops working. */
+const pinned = (): MinerChoice | null => {
+  const m = env('FLOP_MINER')
+  return m ? { miner: m, endpoint: env('FLOP_MINER_ENDPOINT') || DEFAULT_MINER.endpoint } : null
+}
+export const miner = () => ({ ...(pinned() ?? picked.choice ?? DEFAULT_MINER), escrowFlop: ESCROW_FLOP })
+export const callCost = () => ESCROW_FLOP + FEE_FLOP
 
 const round = (n: number) => Math.round(n * 1e6) / 1e6
 const today = () => new Date(now()).toISOString().slice(0, 10)
@@ -193,7 +198,8 @@ export function walletState(owner: string): { state: WalletState; message: strin
 export const minerHealth = () => ({ consecutiveFailures: health.failures, pausedUntil: health.pausedUntil > now() ? health.pausedUntil : 0, reason: health.pausedUntil > now() ? health.reason : '' })
 
 export function clearPauses() {
-  minerChecked.at = 0
+  picked.checkedAt = 0
+  picked.badUntil.clear()
   health.failures = 0
   health.pausedUntil = 0
   for (const u of Object.values(db().users)) if (u.flop) u.flop.pausedUntil = 0
@@ -247,19 +253,30 @@ const gate = (id: string, max: number) => {
 }
 
 const MINER_CHECK_MS = 10 * 60_000
-const minerChecked = singleton('flopMinerCheck', () => ({ at: 0, key: '' }))
 
+/** Picks a miner that still finishes jobs, checked for free, before any money moves. */
 async function requireLiveMiner() {
-  const address = miner().miner
-  if (chain.isMock() || (minerChecked.key === address && now() - minerChecked.at < MINER_CHECK_MS)) return
-  const verdict = await checkMiner(address)
-  if (!verdict.ok) {
-    health.pausedUntil = now() + MINER_CHECK_MS
-    health.reason = verdict.reason
-    throw new FlopError('paused', verdict.reason)
+  if (chain.isMock() || now() - picked.checkedAt < MINER_CHECK_MS) return
+  const fixed = pinned()
+  const known = fixed ? [fixed] : [picked.choice ?? DEFAULT_MINER, DEFAULT_MINER, ...(await discoverMiners(ESCROW_FLOP))]
+  let reason = 'Every known miner failed in the last hour. Nothing more is spent until one can be tried again.'
+  const seen = new Set<string>()
+  for (const candidate of known) {
+    if (seen.has(candidate.miner)) continue
+    seen.add(candidate.miner)
+    if (!fixed && (picked.badUntil.get(candidate.miner) ?? 0) > now()) continue
+    const verdict = await checkMiner(candidate.miner)
+    if (verdict.ok) {
+      if (candidate.miner !== miner().miner) console.log(`[flop] switching miner to ${candidate.endpoint}`)
+      picked.choice = candidate
+      picked.checkedAt = now()
+      return
+    }
+    reason = verdict.reason
   }
-  minerChecked.key = address
-  minerChecked.at = now()
+  health.pausedUntil = now() + MINER_CHECK_MS
+  health.reason = reason
+  throw new FlopError('paused', reason)
 }
 
 const estimateTokens = (messages: ChatMsg[]) => Math.ceil(messages.reduce((n, m) => n + m.content.length, 0) / 4)
@@ -313,6 +330,9 @@ async function paidCall(owner: string, req: { messages: ChatMsg[]; maxTokens: nu
     // Proven unpaid (the balance did not move) is usually a chain or network blip: wait less.
     const wait = paid === 0 ? PAUSE_UNPAID_MS : PAUSE_MS
     w.pausedUntil = now() + wait
+    // Try a different miner next time, if there is one.
+    picked.badUntil.set(m.miner, now() + PAUSE_MS)
+    picked.checkedAt = 0
     w.pauseReason = `A FLOP call failed (${paid === 0 ? 'nothing was paid' : 'it may have been paid'}): ${message}. Waiting ${wait / 60_000} minutes.`
     if (++health.failures >= 3) {
       health.pausedUntil = now() + PAUSE_MS
@@ -376,6 +396,8 @@ export const selftestView = () => db().settings.selftest ?? null
  * The verdict is shared by the whole instance for 24h; whoever triggers it pays the 3 calls.
  */
 export async function ensureSelftest(owner: string, parse: (text: string) => Parsed, log?: (line: string) => void): Promise<void> {
+  if (health.pausedUntil > now()) throw new FlopError('paused', health.reason)
+  await requireLiveMiner()
   const key = `${miner().miner}|${MODEL}`
   const fresh = () => {
     const s = db().settings.selftest
@@ -393,7 +415,7 @@ export async function ensureSelftest(owner: string, parse: (text: string) => Par
       const r = await chat(owner, { messages: [{ role: 'system', content: TEST_SYSTEM }, ...t.messages], maxTokens: 300 })
       const good = t.ok(parse(r.content))
       if (good) passed++
-      log?.(`Self-test ${i + 1}/${SELFTESTS.length}: ${good ? 'passed' : 'failed'} (${r.flop} FLOP)`)
+      log?.(`Self-test ${i + 1}/${SELFTESTS.length}: ${good ? 'passed' : 'failed'} (${r.flop} FLOP)${good ? '' : `. Reply: ${JSON.stringify(r.content.slice(0, 400))}`}`)
       if (!good) break
     }
     db().settings.selftest = { key, at: now(), ok: passed === SELFTESTS.length, passed }

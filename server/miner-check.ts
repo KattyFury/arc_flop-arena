@@ -43,3 +43,56 @@ export async function checkMiner(address: string): Promise<{ ok: boolean; reason
     return { ok: true, reason: '' }
   }
 }
+
+/** On-chain hash of qwen/qwen3-8b, as used by every session of this model so far. */
+const MODEL_HASH = '0x2dc476dabd39fb86d216e04f3c50313a22fa9e5bfa65f8e236557c30ddfaba55'
+
+export interface MinerChoice {
+  miner: string
+  endpoint: string
+}
+
+interface Offer {
+  endpoint?: string
+  offer?: { miner?: string; modelHash?: string; minEscrow?: string }
+}
+
+/** Only public https hosts: the list comes from a third-party feed and must not point at this server's network. */
+export function publicEndpoint(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  try {
+    const u = new URL(value)
+    const host = u.hostname
+    const internal = host === 'localhost' || !host.includes('.') || host.includes(':') || /^[0-9.]+$/.test(host) || /\.(local|internal|lan|home)$/.test(host)
+    return u.protocol === 'https:' && !u.username && !internal ? u.origin : null
+  } catch {
+    return null
+  }
+}
+
+export function usableOffers(offers: Offer[], maxEscrowFlop: number): MinerChoice[] {
+  const max = BigInt(Math.round(maxEscrowFlop * 1e6)) * 10n ** 12n
+  const found = new Map<string, MinerChoice>()
+  for (const o of offers) {
+    const endpoint = publicEndpoint(o.endpoint)
+    const miner = o.offer?.miner
+    if (!endpoint || !miner || !/^5[1-9A-HJ-NP-Za-km-z]{46,47}$/.test(miner)) continue
+    if (o.offer?.modelHash?.toLowerCase() !== MODEL_HASH || !/^\d+$/.test(o.offer.minEscrow ?? '') || BigInt(o.offer.minEscrow!) > max) continue
+    found.set(miner, { miner, endpoint })
+  }
+  return [...found.values()]
+}
+
+/** Miners publicly offering this model within our escrow. An unreachable feed just means no extra candidates. */
+export async function discoverMiners(maxEscrowFlop: number): Promise<MinerChoice[]> {
+  try {
+    const url = env('FLOP_OFFER_FEED') || 'https://flopmesh.com/api/session-offers?limit=500'
+    const r = await fetch(url, { signal: AbortSignal.timeout(30_000) })
+    if (!r.ok) return []
+    const j = (await r.json()) as { data?: Offer[] }
+    return usableOffers(j.data ?? [], maxEscrowFlop)
+  } catch (e) {
+    console.warn('[flop] miner feed unavailable:', (e as Error).message)
+    return []
+  }
+}

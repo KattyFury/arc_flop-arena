@@ -114,7 +114,14 @@ export async function runSession(secret: FlopSecret, req: SessionRequest): Promi
   }
   const { sdk, client } = await connect(pair)
   traceMiner(req.endpoint)
-  const res = await sdk.runDirectSession({
+  // The SDK reports a refusal only after its ~20 min refund wait, so surface it the moment the miner says no.
+  let refused: ((e: Error) => void) | undefined
+  const refusal = new Promise<never>((_, reject) => {
+    refused = reject
+  })
+  const origin = new URL(req.endpoint).origin
+  traced.refusals.set(`${origin}|${pair.address}`, (message) => refused?.(new Error(message)))
+  const session = sdk.runDirectSession({
     api: client.api,
     signer: client.signer,
     miner: req.miner,
@@ -125,8 +132,14 @@ export async function runSession(secret: FlopSecret, req: SessionRequest): Promi
     maxFlop: BigInt(Math.round(req.escrowFlop * 1e6)) * WEI_PER_MICRO,
     // Force-open: the route that works with a 0.1 FLOP escrow, and the one that reports the channel id up front.
     via: 'force',
-    onPrepared: async (intent: { channelId: string }) => req.onChannel?.(intent.channelId),
+    onPrepared: async (intent: { channelId: string }) => {
+      traced.channels.set(intent.channelId.toLowerCase(), `${origin}|${pair.address}`)
+      req.onChannel?.(intent.channelId)
+    },
   })
+  // If the miner refuses, the SDK keeps running to take the escrow back; its later error is expected.
+  session.catch(() => {})
+  const res = await Promise.race([session, refusal])
   const receipt = (res.receipts?.[0] ?? {}) as unknown as { promptTokens?: unknown; completionTokens?: unknown }
   return { content: res.reply, promptTokens: Number(receipt.promptTokens ?? 0), completionTokens: Number(receipt.completionTokens ?? 0) }
 }
@@ -161,7 +174,13 @@ export async function claimFaucet(secret: FlopSecret, nonce: string): Promise<Cl
   }
 }
 
-const traced = singleton('flopTrace', () => ({ origins: new Set<string>(), installed: false, last: new Map<string, string>() }))
+const traced = singleton('flopTrace', () => ({
+  origins: new Set<string>(),
+  installed: false,
+  last: new Map<string, string>(),
+  refusals: new Map<string, (message: string) => void>(),
+  channels: new Map<string, string>(),
+}))
 
 /** The last request sent to a miner and what came back: shows where a stuck session stopped. */
 export const lastMinerStep = (endpoint: string) => traced.last.get(new URL(endpoint).origin) ?? 'no request reached the miner step'
@@ -185,6 +204,16 @@ function traceMiner(endpoint: string) {
     try {
       const res = await original(input, init)
       note(`-> ${res.status} in ${Date.now() - t}ms`)
+      if (res.status === 402) {
+        // The reply names the channel, which tells which wallet's call was refused.
+        const body = (await res.clone().text()).slice(0, 600)
+        note(`-> 402 ${body.slice(0, 200)}`)
+        const channel = /"channelId"\s*:\s*"(0x[0-9a-fA-F]{64})"/.exec(body)?.[1]?.toLowerCase()
+        const who = channel ? traced.channels.get(channel) : undefined
+        const reason = /"error"\s*:\s*"([^"]+)"/.exec(body)?.[1] ?? 'payment refused'
+        const min = /"minEscrowFlop"\s*:\s*"([^"]+)"/.exec(body)?.[1]
+        if (who) traced.refusals.get(who)?.(`The miner refused the payment: ${reason}${min ? ` (it asks at least ${min} FLOP)` : ''}`)
+      }
       return res
     } catch (e) {
       note(`failed after ${Date.now() - t}ms: ${(e as Error).message.slice(0, 120)}`)
