@@ -1,0 +1,12 @@
+node_modules
+dist
+.env
+.env.*
+!.env.example
+.data
+.circle
+recovery_file*
+*.pem
+contracts/out
+contracts/cache
+cache
