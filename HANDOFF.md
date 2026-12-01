@@ -10,8 +10,8 @@ Updated 2026-12-02.
   practice mode, daily cap + pacing, free miner check, production server, Docker/self-host.
 - Passed offline: `test:math`, `forge test` 49/49, `test:e2e` (mock miner, production server), `scripts/miner-check-test.ts`.
 - **No successful real model call yet.** Both timed out at 420 s (12-02), no retry:
-  - : never acknowledged (channel stayed PendingAck). Miner stopped settling ~19h earlier.
-  -  (test approved 12-02): acknowledged on chain (Open), then no reply. Not known
+  - `flop.ultimateprod.com`: never acknowledged (channel stayed PendingAck). Miner stopped settling ~19h earlier.
+  - `miner07.95-216-35-23.sslip.io` (test approved 12-02): acknowledged on chain (Open), then no reply. Not known
     whether the miner or our client stalled: 11-30 successes used Node + SDK 0.13.1, this app uses Bun + SDK 0.14.0.
 - Escrow of both channels refunded 12-02: wallet 5.690 → 5.573 FLOP, so the two failures cost 0.117 net (fees).
   Fixed in code: channel ids are saved before opening and refunded automatically; miner requests are logged.
@@ -22,10 +22,12 @@ Updated 2026-12-02.
 
 ## Waiting for Hiếu
 
-- One more paid diagnostic call on miner07 (same limits). The  log lines show where it stops:
-    with , then  if it fails (the script exits before the app's
-  automatic refund). Other candidates: miner09/02/08 on the same host ().
-  Their offers ask 3.5 FLOP; we use a 0.1 force-open.
+- One more paid diagnostic call on miner07 (same limits). The `[miner]` log lines show where it stops. Run
+  `scripts/flop-proof.ts` with `FLOP_MINER=5CJYbp8DC2MBFX1FWNR9x3GnJGDeQ1Jx9Ej4jgT2dj9pCeZp` and
+  `FLOP_MINER_ENDPOINT=https://miner07.95-216-35-23.sslip.io`. If it fails, run `scripts/flop-recover.ts <channel id>`
+  (the proof script exits before the app's automatic refund).
+- Other candidates: miner09/02/08 on the same host (`https://flopmesh.com/api/session-offers`). Their offers ask
+  3.5 FLOP; we use a 0.1 force-open.
 
 ## Limits of the design
 
