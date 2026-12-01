@@ -193,6 +193,9 @@ function traceMiner(endpoint: string) {
   }) as typeof fetch
 }
 
+/** The chain returns the state as "Open" or as { open: null }, depending on how it is decoded. */
+export const channelState = (v: unknown): string => String(typeof v === 'string' ? v : v && typeof v === 'object' ? Object.keys(v)[0] : v).toLowerCase()
+
 export type Recovery = 'closed' | 'waiting' | 'refunded'
 
 /** Reclaims the escrow of an unfinished session once the chain allows it. */
@@ -202,12 +205,15 @@ export async function recoverChannel(secret: FlopSecret, channelId: string): Pro
   const { client } = await connect(pair)
   const api = client.api
   const raw = (await api.query.computeChannel.channels(channelId)) as unknown as { toJSON(): unknown }
-  const channel = raw.toJSON() as { state?: string; openedAt?: number; sla?: { maxDuration?: number } } | null
-  if (!channel || (channel.state !== 'Open' && channel.state !== 'PendingAck')) return 'closed'
+  const channel = raw.toJSON() as { state?: unknown; openedAt?: number; sla?: { maxDuration?: number } } | null
+  if (!channel) return 'closed'
+  const state = channelState(channel.state)
+  if (state === 'closed') return 'closed'
+  if (state !== 'open' && state !== 'pendingack') throw new Error(`Channel is in a state this app cannot refund: ${state}`)
   const head = (await api.rpc.chain.getHeader()).number.toNumber()
   // A little past the deadline, so the call is not rejected as early.
   if (head <= Number(channel.openedAt) + Number(channel.sla?.maxDuration ?? 1200) + 20) return 'waiting'
-  const tx = channel.state === 'Open' ? api.tx.computeChannel.timeout(channelId) : api.tx.computeChannel.expireForceOpen(channelId)
+  const tx = state === 'open' ? api.tx.computeChannel.timeout(channelId) : api.tx.computeChannel.expireForceOpen(channelId)
   await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('Refund was not confirmed in time')), 180_000)
     tx.signAndSend(pair, ({ status, dispatchError }) => {
