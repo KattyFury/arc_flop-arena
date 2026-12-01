@@ -29,6 +29,8 @@ Built with [Arc Studio](https://studio.arc.io)
 
 ### Spending safety
 
+- Before any payment the server checks on the public explorer that the miner still finishes jobs. If not, agents wait
+  and nothing is spent.
 - A failed paid call is never retried. The wallet pauses 10 minutes if nothing was paid, otherwise 1 hour.
 - Three failed calls in a row pause every agent for 1 hour (miner problem).
 - The model must pass a 3-call tool-use self-test every 24 h before any agent works.

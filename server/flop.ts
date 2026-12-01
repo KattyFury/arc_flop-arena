@@ -10,6 +10,7 @@
  */
 import * as chain from './flop-chain'
 import { env } from './env'
+import { checkMiner } from './miner-check'
 import { db, now, save, type FlopWalletRec, type WalletState } from './store'
 import { decryptSecret, encryptSecret, singleton } from './util'
 
@@ -66,6 +67,8 @@ export class FlopError extends Error {
     return this.kind === 'funds' || this.kind === 'cap' || this.kind === 'paused' || this.kind === 'selftest' || this.kind === 'wallet'
   }
 }
+
+export const health = singleton('flopHealth', () => ({ failures: 0, pausedUntil: 0, reason: '' }))
 
 // ---- wallets ---------------------------------------------------------------
 
@@ -179,6 +182,7 @@ export function walletState(owner: string): { state: WalletState; message: strin
   const w = walletOf(owner)
   if (!w) return { state: 'missing', message: 'No FLOP wallet yet.' }
   if (w.pausedUntil > now()) return { state: 'paused', message: w.pauseReason ?? 'Paused after an error.' }
+  if (health.pausedUntil > now()) return { state: 'paused', message: `All agents are waiting for the miner. ${health.reason}` }
   if (spentToday(w).flop + callCost() > w.dailyCap) return { state: 'capped', message: `Daily cap of ${w.dailyCap} FLOP reached. It resets at 00:00 UTC.` }
   if (w.balance !== undefined && w.balance < callCost()) return { state: 'low', message: `Not enough FLOP for one call (${round(callCost())}). Refill the wallet.` }
   return { state: 'ok', message: 'Ready' }
@@ -186,10 +190,10 @@ export function walletState(owner: string): { state: WalletState; message: strin
 
 // ---- instance-wide breaker -------------------------------------------------
 
-const health = singleton('flopHealth', () => ({ failures: 0, pausedUntil: 0, reason: '' }))
 export const minerHealth = () => ({ consecutiveFailures: health.failures, pausedUntil: health.pausedUntil > now() ? health.pausedUntil : 0, reason: health.pausedUntil > now() ? health.reason : '' })
 
 export function clearPauses() {
+  minerChecked.at = 0
   health.failures = 0
   health.pausedUntil = 0
   for (const u of Object.values(db().users)) if (u.flop) u.flop.pausedUntil = 0
@@ -242,6 +246,22 @@ const gate = (id: string, max: number) => {
   return g
 }
 
+const MINER_CHECK_MS = 10 * 60_000
+const minerChecked = singleton('flopMinerCheck', () => ({ at: 0, key: '' }))
+
+async function requireLiveMiner() {
+  const address = miner().miner
+  if (chain.isMock() || (minerChecked.key === address && now() - minerChecked.at < MINER_CHECK_MS)) return
+  const verdict = await checkMiner(address)
+  if (!verdict.ok) {
+    health.pausedUntil = now() + MINER_CHECK_MS
+    health.reason = verdict.reason
+    throw new FlopError('paused', verdict.reason)
+  }
+  minerChecked.key = address
+  minerChecked.at = now()
+}
+
 const estimateTokens = (messages: ChatMsg[]) => Math.ceil(messages.reduce((n, m) => n + m.content.length, 0) / 4)
 
 async function paidCall(owner: string, req: { messages: ChatMsg[]; maxTokens: number }, signal?: AbortSignal): Promise<ChatResult> {
@@ -254,15 +274,17 @@ async function paidCall(owner: string, req: { messages: ChatMsg[]; maxTokens: nu
   const before = await refreshBalance(owner)
   if (before === null) throw new FlopError('paused', `Could not read the wallet balance: ${w.balanceError}`)
   if (before < callCost()) throw new FlopError('funds', `Wallet has ${round(before)} FLOP, one call needs ${round(callCost())}`)
+  await requireLiveMiner()
 
   const day = today()
   addSpend(w, day, { flop: callCost() }) // reserve first
   const m = miner()
   // The real cost is what left the wallet. A refill landing mid-call would hide it, then the reservation stays.
-  const settle = async (ok: boolean) => {
+  const settle = async (ok: boolean, timedOut = false) => {
     const after = await refreshBalance(owner)
     const diff = after === null ? -1 : before - after
-    const real = diff > 0 && diff <= callCost() * 2 ? diff : ok ? callCost() : diff === 0 ? 0 : callCost()
+    // A timed-out session can still settle later, so with no visible movement it keeps the full reservation.
+    const real = diff > 0 && diff <= callCost() * 2 ? diff : ok || timedOut ? callCost() : diff === 0 ? 0 : callCost()
     addSpend(w, day, { flop: real - callCost(), calls: ok ? 1 : 0, failed: ok ? 0 : 1 })
     return round(real)
   }
@@ -280,10 +302,7 @@ async function paidCall(owner: string, req: { messages: ChatMsg[]; maxTokens: nu
     return { content: r.content, promptTokens, completionTokens, totalTokens: promptTokens + completionTokens, flop }
   } catch (e) {
     const message = (e as Error).message.slice(0, 240)
-    // A timed-out session can still settle later, so it keeps the full reservation.
-    let paid = callCost()
-    if (/did not finish within/.test(message)) addSpend(w, day, { failed: 1 })
-    else paid = await settle(false)
+    const paid = await settle(false, /did not finish within/.test(message))
     // Proven unpaid (the balance did not move) is usually a chain or network blip: wait less.
     const wait = paid === 0 ? PAUSE_UNPAID_MS : PAUSE_MS
     w.pausedUntil = now() + wait
