@@ -343,10 +343,11 @@ async function paidCall(owner: string, req: { messages: ChatMsg[]; maxTokens: nu
       picked.badUntil.set(m.miner, now() + PAUSE_MS)
       picked.checkedAt = 0
       w.pauseReason = `A FLOP call failed (${unpaid ? 'nothing was paid' : 'it may have been paid'}): ${message}. Waiting ${wait / 60_000} minutes.`
-      if (++health.failures >= 3) {
-        health.pausedUntil = now() + PAUSE_MS
-        health.reason = message
-      }
+      // Every failed round pauses all agents, longer each time (30 min, 1 h, 2 h ... up to 6 h), so a dead
+      // miner costs a few network fees per day instead of a steady drain. One success resets it.
+      health.failures++
+      health.pausedUntil = now() + Math.min(30 * 2 ** (health.failures - 1), 360) * 60_000
+      health.reason = message
       save()
       console.error(`[flop] paid call failed for ${owner.slice(0, 10)}: ${message}`)
       throw new FlopError('call', `Paid FLOP call failed: ${message}`)

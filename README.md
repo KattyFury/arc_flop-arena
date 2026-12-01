@@ -32,7 +32,8 @@ Built with [Arc Studio](https://studio.arc.io)
 - Before any payment the server checks on the public explorer that the miner still finishes jobs. If not, agents wait
   and nothing is spent.
 - A failed paid call is never retried. The wallet pauses 10 minutes if nothing was paid, otherwise 1 hour.
-- Three failed calls in a row pause every agent for 1 hour (miner problem).
+- Each failed call pauses every agent, for longer each time (30 min, 1 h, 2 h, up to 6 h), so a dead miner costs
+  a few network fees a day. A call whose escrow came back is repeated once; one that may have been paid never is.
 - The model must pass a 3-call tool-use self-test every 24 h before any agent works.
 - Per run: 6 steps per attempt, 800 output tokens per call, 20,000 tokens, 900 s per call, 100 minutes.
   A repeated failing tool call stops the attempt.
