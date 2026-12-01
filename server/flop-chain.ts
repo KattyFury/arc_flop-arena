@@ -180,7 +180,9 @@ const traced = singleton('flopTrace', () => ({
   last: new Map<string, string>(),
   refusals: new Map<string, (message: string) => void>(),
   channels: new Map<string, string>(),
+  stalls: new Map<string, ReturnType<typeof setTimeout>>(),
 }))
+const STALL_MS = 90_000
 
 /** The last request sent to a miner and what came back: shows where a stuck session stopped. */
 export const lastMinerStep = (endpoint: string) => traced.last.get(new URL(endpoint).origin) ?? 'no request reached the miner step'
@@ -204,6 +206,20 @@ function traceMiner(endpoint: string) {
     try {
       const res = await original(input, init)
       note(`-> ${res.status} in ${Date.now() - t}ms`)
+      if (url.pathname.endsWith('/session/info') && res.ok) {
+        // If the SDK rejects this status it says so only after the refund wait. Log why, and give up early
+        // when no session is opened shortly after.
+        const j = (await res.clone().json().catch(() => ({}))) as { isReady?: unknown; model?: unknown; calibration?: { ready?: unknown; state?: unknown } }
+        const summary = `isReady=${String(j.isReady)} calibration=${String(j.calibration?.state)}/${String(j.calibration?.ready)} model=${JSON.stringify(j.model ?? null).slice(0, 200)}`
+        note(`-> 200 ${summary}`)
+        clearTimeout(traced.stalls.get(url.origin))
+        traced.stalls.set(
+          url.origin,
+          setTimeout(() => {
+            for (const [key, refuse] of traced.refusals) if (key.startsWith(`${url.origin}|`)) refuse(`The miner answered its status check but no session was opened. Miner status: ${summary}`)
+          }, STALL_MS),
+        )
+      } else clearTimeout(traced.stalls.get(url.origin))
       if (res.status === 402) {
         // The reply names the channel, which tells which wallet's call was refused.
         const body = (await res.clone().text()).slice(0, 600)
