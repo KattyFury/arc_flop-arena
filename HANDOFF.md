@@ -9,22 +9,23 @@ Updated 2026-12-02.
 - Built: per-player FLOP wallets (faucet auto-refill, manual top-up, pause/resume, backup/import), paid direct sessions,
   practice mode, daily cap + pacing, free miner check, production server, Docker/self-host.
 - Passed offline: `test:math`, `forge test` 49/49, `test:e2e` (mock miner, production server), `scripts/miner-check-test.ts`.
-- **No agent can work yet: the approved miner `flop.ultimateprod.com` stopped settling** (last settled block 484713,
-  ~19h before 12-02 00:45 +07; later channels all left open). The miner check now blocks paying it.
-- Real FLOP so far (Hiếu's wallet, local proof): attempt 1-2 failed before paying (chain RPC outage). Attempt 3: first
-  self-test call timed out at 420 s. Wallet 5.690 → 5.512 FLOP (0.178 gone; the ledger bug that logged 0.1085 is fixed).
-  Not checked: whether any of the escrow can be reclaimed.
-- **Cost per question: not measured** (no real call has returned yet). Kibble 11-30: ~0.1085 FLOP per successful call.
+- **No successful real model call yet.** Both timed out at 420 s (12-02), no retry:
+  - : never acknowledged (channel stayed PendingAck). Miner stopped settling ~19h earlier.
+  -  (test approved 12-02): acknowledged on chain (Open), then no reply. Not known
+    whether the miner or our client stalled: 11-30 successes used Node + SDK 0.13.1, this app uses Bun + SDK 0.14.0.
+- Escrow of both channels refunded 12-02: wallet 5.690 → 5.573 FLOP, so the two failures cost 0.117 net (fees).
+  Fixed in code: channel ids are saved before opening and refunded automatically; miner requests are logged.
+- **Cost per question: not measured.** Kibble 11-30: ~0.1085 FLOP per successful call.
+- Live site still points at the old miner; the miner check blocks paying it, so agents wait.
 - Admin: the FIRST wallet to sign in on the live site becomes admin. Or set `FLOP_ARENA_ADMIN_ADDRESSES` in keys.env, redeploy.
 - `FLOP_ARENA_APP_SECRET` (keys.env) opens every player wallet on the VPS. Do not lose or change it.
 
 ## Waiting for Hiếu
 
-- A new miner (provider change = needs OK). Candidates 12-02 from `https://flopmesh.com/api/session-offers`
-  (`qwen/qwen3-8b`, all one host family `miner0X.95-216-35-23.sslip.io`, third party, unverified):
-  miner07 `5CJYbp8DC2MBFX1FWNR9x3GnJGDeQ1Jx9Ej4jgT2dj9pCeZp` (settled 44 blocks before check; ~2h: 19 settled / 9 timed
-  out / 38 open), also miner09, miner02, miner08. Their signed offers ask min escrow **3.5 FLOP**; our 0.1 force-open
-  route is untested with them. Switch with `FLOP_MINER` + `FLOP_MINER_ENDPOINT`, run `scripts/flop-proof.ts` first.
+- One more paid diagnostic call on miner07 (same limits). The  log lines show where it stops:
+    with , then  if it fails (the script exits before the app's
+  automatic refund). Other candidates: miner09/02/08 on the same host ().
+  Their offers ask 3.5 FLOP; we use a 0.1 force-open.
 
 ## Limits of the design
 
