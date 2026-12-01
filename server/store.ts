@@ -2,16 +2,33 @@
  * JSON-file persistence behind a tiny interface. State lives on globalThis so
  * module reloads (Vite SSR) never fork it. Writes are debounced and atomic.
  */
-import { dirname, existsSync, join, mkdirSync, readFileSync, renameSync, writeFileSync } from './node'
+import { dirname, existsSync, join, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from './node'
 import type { Difficulty } from './aspects/types'
 
-export type KeyState = 'missing' | 'ok' | 'expired' | 'exhausted' | 'invalid' | 'unknown'
+export type WalletState = 'missing' | 'ok' | 'low' | 'capped' | 'paused'
+
+/** A player's own FLOP testnet wallet. `enc` is the encrypted key material. */
+export interface FlopWalletRec {
+  address: string
+  enc: string
+  createdAt: number
+  dailyCap: number
+  autoRefill: boolean
+  /** Per UTC day. */
+  spend: Record<string, { calls: number; failed: number; flop: number }>
+  faucet: { nonce?: string; nextAt?: number; last?: { at: number; outcome: string; text: string }; grants: Array<{ at: number; amount: number | null; tx: string }> }
+  pausedUntil: number
+  pauseReason?: string
+  balance?: number
+  balanceAt?: number
+  balanceError?: string
+}
 
 export interface UserRec {
   address: string
   createdAt: number
-  flopKeyEnc?: string
-  keyStatus: { state: KeyState; checkedAt: number; remainingQuota?: number; expiresAt?: number }
+  flop?: FlopWalletRec
+  oldFlopWallets?: Array<{ address: string; enc: string }>
 }
 
 export interface LoopConfig {
@@ -33,6 +50,8 @@ export interface AgentRec {
   skills: string[]
   loop: LoopConfig
   active: boolean
+  /** When no arena problem is left, keep solving fresh practice problems (spends FLOP, earns no points). */
+  practice?: boolean
   wallet: { circleWalletId?: string; address?: string; error?: string }
   createdAt: number
   archived?: boolean
@@ -81,6 +100,7 @@ export interface TraceStep {
   input?: unknown
   observation?: string
   tokens?: number
+  flop?: number
   ms?: number
   vote?: number
   error?: string
@@ -90,7 +110,7 @@ export interface RunRec {
   id: string
   agentId: string
   owner: string
-  kind: 'test' | 'arena'
+  kind: 'test' | 'arena' | 'practice'
   problemId?: string
   /** Test runs carry their own ephemeral problem. */
   sample?: { title: string; statement: string; answerKey: string; difficulty: Difficulty }
@@ -104,6 +124,8 @@ export interface RunRec {
   outcome?: 'correct' | 'wrong' | 'malformed' | 'no_answer' | 'error' | 'closed'
   error?: string
   tokens: number
+  /** FLOP paid for this run's model calls. */
+  flop?: number
   trace: TraceStep[]
   /** Finished traces move to their own file so the main store stays small. */
   traceSaved?: boolean
@@ -142,6 +164,7 @@ export interface Settings {
   admins: string[]
   circle: { walletSetId?: string; verifierWalletId?: string; verifierAddress?: string }
   lastBatchDay?: string
+  selftest?: { key: string; at: number; ok: boolean; passed: number }
 }
 
 export interface DB {
@@ -235,6 +258,10 @@ export function archiveTrace(run: RunRec): void {
   writeFileSync(join(TRACE_DIR, `${run.id}.json`), JSON.stringify(run.trace))
   run.trace = []
   run.traceSaved = true
+}
+
+export function deleteTrace(runId: string): void {
+  rmSync(join(TRACE_DIR, `${runId}.json`), { force: true })
 }
 
 export function readTrace(run: RunRec): TraceStep[] {

@@ -72,7 +72,7 @@ export function TraceViewer({ run }: { run: RunView }) {
         ) : null}
         {run.status === 'paused_key' ? (
           <span className="flex items-center gap-1.5 text-warn">
-            <PauseCircle className="h-4 w-4" aria-hidden /> Paused until a working FLOP key is available
+            <PauseCircle className="h-4 w-4" aria-hidden /> Waiting until the FLOP wallet can pay
           </span>
         ) : null}
         <span className="tabular-nums">{run.tokens.toLocaleString()} tokens</span>

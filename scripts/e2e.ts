@@ -1,6 +1,7 @@
 /**
  * End-to-end check of the arena API against a running server.
- * Needs the server started with ARENA_DEV_TOOLS=1 and a gateway (mock or real).
+ * Offline only: needs scripts/mock-gateway.ts running and a server started with
+ * ARENA_DEV_TOOLS=1 FLOP_MOCK_URL=http://127.0.0.1:9999/v1 FLOP_PACE_BURST=1000 and a fresh ARENA_DATA_FILE.
  *   bun run scripts/e2e.ts [baseUrl]
  */
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
@@ -40,66 +41,88 @@ const bad = await call('/api/auth/verify', null, 'POST', { address: admin.accoun
 check('forged sign-in rejected', bad.status === 401)
 check('private route needs a session', (await call('/api/agents', null)).status === 401)
 
-const key = await call('/api/me/flop-key', admin.token, 'PUT', { key: process.env.E2E_FLOP_KEY ?? 'mock-key' })
-check('key saved', key.status === 200, JSON.stringify((key.data as { state?: string }).state))
-const bogus = await call('/api/me/flop-key', admin.token, 'PUT', { key: 'two words' })
-check('malformed key rejected', bogus.status === 400)
+type Wallet = { address: string; state: string; balance: number | null; today: { calls: number; failed: number; flop: number }; claimMessage?: string }
+const MOCK = process.env.MOCK_URL ?? 'http://127.0.0.1:9999'
+const mockCount = async () => ((await (await fetch(`${MOCK}/count`)).json()) as { completions: number }).completions
+
+const w0 = (await call<Wallet>('/api/me/wallet', admin.token)).data
+check('every player gets a FLOP wallet', /^5/.test(w0.address ?? ''), w0.address)
+await call('/api/me/wallet', admin.token, 'PATCH', { dailyCap: 200 })
+const w1 = (await call<Wallet>('/api/me/wallet/claim', admin.token, 'POST', {})).data
+check('faucet claim refills the wallet', (w1.balance ?? 0) >= 10, `${w1.balance} ${w1.claimMessage}`)
+check('silly daily cap rejected', (await call('/api/me/wallet', admin.token, 'PATCH', { dailyCap: 100000 })).status === 400)
+check('weak backup password rejected', (await call('/api/me/wallet/export', admin.token, 'POST', { password: 'short' })).status === 400)
+const backup = await call<{ keystore: { address: string; encoded: string } }>('/api/me/wallet/export', admin.token, 'POST', { password: 'a-long-backup-password' })
+check('wallet backup downloads', backup.status === 200 && Boolean(backup.data.keystore.encoded))
+const thief = await signIn()
+const stolen = await call('/api/me/wallet/import', thief.token, 'POST', { keystore: backup.data.keystore, password: 'a-long-backup-password' })
+check('a wallet cannot be shared by two players', stolen.status === 400, String(stolen.status))
+const wrong = await call('/api/me/wallet/import', thief.token, 'POST', { keystore: backup.data.keystore, password: 'wrong-password-here' })
+check('wrong keystore password rejected', wrong.status === 400)
+const phrase = await call<Wallet>('/api/me/wallet/import', thief.token, 'POST', { mnemonic: 'bottom drive obey lake curtain smoke basket hold race lonely fit walk' })
+check('recovery phrase import works', phrase.status === 200 && /^5/.test(phrase.data.address), String(phrase.status))
 
 const agents: Agent[] = []
-for (const [name, model] of [['Alpha', 'qwen3-8b'], ['Bravo', 'qwen3-14b'], ['Charlie', 'qwen3-4b']]) {
-  const r = await call<{ agent: Agent }>('/api/agents', admin.token, 'POST', { name, model, systemPrompt: 'You are a careful solver. Use tools.', skills: ['calculator', 'number_theory', 'self_check'], loop: { maxSteps: 6, votes: 1, verifyBeforeSubmit: name !== 'Charlie' } })
+for (const name of ['Alpha', 'Bravo', 'Charlie']) {
+  const r = await call<{ agent: Agent }>('/api/agents', admin.token, 'POST', { name, model: 'qwen/qwen3-8b', systemPrompt: 'You are a careful solver. Use tools.', skills: ['calculator', 'number_theory', 'self_check'], loop: { maxSteps: 6, votes: 1, verifyBeforeSubmit: name !== 'Charlie' } })
   check(`create agent ${name}`, r.status === 200, String(r.status))
   if (r.status === 200) agents.push(r.data.agent)
 }
-const badModel = await call('/api/agents', admin.token, 'POST', { name: 'Nope', model: 'qwen2.5-coder-7b-instruct', systemPrompt: 'x'.repeat(20), skills: ['calculator'] })
-check('disabled model rejected', badModel.status === 400)
-const badSkill = await call('/api/agents', admin.token, 'POST', { name: 'Nope', model: 'qwen3-8b', systemPrompt: 'x'.repeat(20), skills: ['rm_rf'] })
+const badModel = await call('/api/agents', admin.token, 'POST', { name: 'Nope', model: 'gpt-4', systemPrompt: 'x'.repeat(20), skills: ['calculator'] })
+check('non-FLOP model rejected', badModel.status === 400)
+const badSkill = await call('/api/agents', admin.token, 'POST', { name: 'Nope', model: 'qwen/qwen3-8b', systemPrompt: 'x'.repeat(20), skills: ['rm_rf'] })
 check('unknown skill rejected', badSkill.status === 400)
 
-// Builder test run
-const tr = await call<{ runId: string }>(`/api/agents/${agents[0].id}/test-run`, admin.token, 'POST', { difficulty: 'easy' })
-check('test run queued', tr.status === 200)
-type TestRun = { status: string; outcome: string | null; trace: unknown[]; expected: string | null }
-let run = null as TestRun | null
-for (let i = 0; i < 40; i++) {
-  await sleep(500)
-  run = (await call<{ run: TestRun }>(`/api/runs/${tr.data.runId}`, admin.token)).data.run
-  if (['done', 'failed', 'cancelled'].includes(run.status)) break
+type TestRun = { status: string; outcome: string | null; trace: unknown[]; expected: string | null; flop: number }
+const waitRun = async (id: string, token: string, until: string[]) => {
+  let run = null as TestRun | null
+  for (let i = 0; i < 60; i++) {
+    await sleep(500)
+    run = (await call<{ run: TestRun }>(`/api/runs/${id}`, token)).data.run
+    if (until.includes(run.status)) break
+  }
+  return run
 }
+const testRun = async (agentId: string, token: string) => (await call<{ runId: string }>(`/api/agents/${agentId}/test-run`, token, 'POST', { difficulty: 'easy' })).data.runId
+
+// Builder test run (the first one also pays for the model self-test)
+const first1 = await testRun(agents[0].id, admin.token)
+const run = await waitRun(first1, admin.token, ['done', 'failed', 'cancelled'])
 check('test run finished', run?.status === 'done', run?.status)
-check('test run has a trace', (run?.trace.length ?? 0) >= 2, String(run?.trace.length))
+check('self-test and steps are in the trace', (run?.trace.length ?? 0) >= 5, String(run?.trace.length))
 check('test run reveals expected answer only when done', run?.expected !== null)
+check('run records the FLOP it paid', (run?.flop ?? 0) > 0, String(run?.flop))
 
 // Another user cannot read the run or the prompt
 const other = await signIn()
-check('other user cannot read a private run', (await call(`/api/runs/${tr.data.runId}`, other.token)).status === 403)
+check('other user cannot read a private run', (await call(`/api/runs/${first1}`, other.token)).status === 403)
 const pub = await call<{ agent: { systemPrompt?: string; id: string } }>(`/api/agents/${agents[0].id}`, other.token)
 check('prompt hidden from others', pub.data.agent.systemPrompt === undefined)
 check('non-admin blocked from admin', (await call('/api/admin/status', other.token)).status === 403)
 check('other user cannot edit', (await call(`/api/agents/${agents[0].id}`, other.token, 'PATCH', { name: 'Hacked' })).status === 404)
 
-// A key that is saved but out of quota pauses work, and a fresh key resumes it
+// An empty wallet parks the work; a refill resumes it
 const broke = await signIn()
-await call('/api/me/flop-key', broke.token, 'PUT', { key: 'quota-key' })
-const brokeAgent = await call<{ agent: Agent }>('/api/agents', broke.token, 'POST', { name: 'Quota', model: 'qwen3-4b', systemPrompt: 'You are a careful solver.', skills: ['calculator'] })
-const brokeRun = await call<{ runId: string }>(`/api/agents/${brokeAgent.data.agent.id}/test-run`, broke.token, 'POST', { difficulty: 'easy' })
-let paused = ''
-for (let i = 0; i < 20; i++) {
-  await sleep(500)
-  paused = (await call<{ run: { status: string } }>(`/api/runs/${brokeRun.data.runId}`, broke.token)).data.run.status
-  if (paused === 'paused_key') break
-}
-check('out-of-quota key pauses the run', paused === 'paused_key', paused)
-const meBroke = await call<{ key: { state: string } }>('/api/me', broke.token)
-check('owner key marked exhausted', meBroke.data.key.state === 'exhausted', meBroke.data.key.state)
-await call('/api/me/flop-key', broke.token, 'PUT', { key: 'mock-key' })
-let resumed = ''
-for (let i = 0; i < 30; i++) {
-  await sleep(500)
-  resumed = (await call<{ run: { status: string } }>(`/api/runs/${brokeRun.data.runId}`, broke.token)).data.run.status
-  if (resumed === 'done') break
-}
-check('run resumes after a working key is saved', resumed === 'done', resumed)
+const brokeAgent = await call<{ agent: Agent }>('/api/agents', broke.token, 'POST', { name: 'Broke', model: 'qwen/qwen3-8b', systemPrompt: 'You are a careful solver.', skills: ['calculator'] })
+const brokeRun = await testRun(brokeAgent.data.agent.id, broke.token)
+const parked = await waitRun(brokeRun, broke.token, ['paused_key'])
+check('empty wallet pauses the run', parked?.status === 'paused_key', parked?.status)
+const meBroke = await call<{ wallet: { state: string } }>('/api/me', broke.token)
+check('wallet marked as needing FLOP', meBroke.data.wallet.state === 'low', meBroke.data.wallet.state)
+check('test run refused while empty', (await call(`/api/agents/${brokeAgent.data.agent.id}/test-run`, broke.token, 'POST', {})).status === 400)
+await call('/api/me/wallet/claim', broke.token, 'POST', {})
+const resumed = await waitRun(brokeRun, broke.token, ['done'])
+check('run resumes after a refill', resumed?.status === 'done', resumed?.status)
+
+// A failed paid call ends the run, is not retried, and pauses the wallet
+const before1 = await mockCount()
+await fetch(`${MOCK}/fail-next`)
+const failing = await waitRun(await testRun(brokeAgent.data.agent.id, broke.token), broke.token, ['done', 'failed'])
+await sleep(2000)
+check('failed paid call fails the run', failing?.status === 'failed', failing?.status)
+check('failed paid call is not retried', (await mockCount()) - before1 === 1, String((await mockCount()) - before1))
+check('wallet pauses after a failed call', (await call<{ wallet: { state: string } }>('/api/me', broke.token)).data.wallet.state === 'paused')
+check('admin can lift pauses', (await call('/api/admin/flop-reset', admin.token, 'POST', {})).status === 200)
 
 // Compete
 for (const a of agents) await call(`/api/agents/${a.id}`, admin.token, 'PATCH', { active: true })

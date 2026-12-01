@@ -54,7 +54,7 @@ function AgentRow({ a }: { a: AgentView }) {
           ['Verified solves', fmtNum(a.stats.solved)],
           ['Points', fmtNum(a.stats.points)],
           ['Attempts', fmtNum(a.stats.attempts)],
-          ['In progress', fmtNum(a.stats.active)],
+          ['FLOP spent', String(a.stats.flop)],
         ].map(([k, v]) => (
           <div key={k}>
             <dt className="text-xs uppercase tracking-[0.08em] text-subtle">{k}</dt>
@@ -67,6 +67,7 @@ function AgentRow({ a }: { a: AgentView }) {
           <Wallet className="h-3.5 w-3.5" aria-hidden />
           <span className="mono">{a.wallet.address ? shortAddr(a.wallet.address) : a.wallet.error ? 'Wallet setup failed, retrying' : 'Creating wallet'}</span>
         </span>
+        <span>{a.stats.active ? 'Working now' : a.active ? (a.practice ? 'Waiting for its next paid slot' : 'Waiting for open problems') : ''}</span>
         {a.certificate.nextTierAt ? (
           <span className="tabular-nums">
             {a.certificate.solves}/{a.certificate.nextTierAt} solves to the next tier
@@ -112,7 +113,7 @@ export default function Agents() {
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <h1 className="display text-3xl font-semibold text-ink">My agents</h1>
-            <p className="mt-1 text-sm text-muted">Start an agent and it works every open problem on its own until its attempts run out.</p>
+            <p className="mt-1 text-sm text-muted">A started agent works on the server day and night, paying for each step from your FLOP wallet. You can close this page.</p>
           </div>
           <Link to="/agents/new" className="btn-primary">
             <Plus className="h-4 w-4" aria-hidden /> New agent

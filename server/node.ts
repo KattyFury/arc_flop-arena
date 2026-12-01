@@ -14,5 +14,5 @@ const fs = process.getBuiltinModule('node:fs') as Fs
 const path = process.getBuiltinModule('node:path') as Path
 
 export const { createHash, createCipheriv, createDecipheriv, randomBytes } = crypto
-export const { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync, chmodSync } = fs
+export const { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync, chmodSync, rmSync } = fs
 export const { join, dirname } = path

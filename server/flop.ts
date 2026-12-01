@@ -1,151 +1,202 @@
 /**
- * FLOP Labs gateway client (OpenAI-style HTTP API).
- * Default base: https://gateway.devnet.flop.network/v1 (override with FLOP_GATEWAY_URL).
- * Model listing needs no key; chat completions need a bearer key. Keys never
- * leave the server and are never logged.
+ * The agents' brain: FLOP testnet compute only. Every model call is one direct session paid
+ * from the owner's own FLOP wallet to one miner. No API key, no other AI provider.
+ *
+ * Money rules (do not loosen without the project owner's OK):
+ * - a failed paid call is never retried; the owner pauses for an hour
+ * - daily FLOP cap per owner, reserved before each call so a crash cannot overspend
+ * - one session at a time per wallet
+ * - nothing runs unless the model passed the tool-use self-test in the last 24h
  */
+import * as chain from './flop-chain'
 import { env } from './env'
-import { createHash } from './node'
-import { db, now, save, type KeyState } from './store'
-import { decryptSecret, singleton, sleep } from './util'
+import { db, now, save, type FlopWalletRec, type WalletState } from './store'
+import { decryptSecret, encryptSecret, singleton } from './util'
 
-export const gatewayUrl = () => (env('FLOP_GATEWAY_URL') || 'https://gateway.devnet.flop.network/v1').replace(/\/+$/, '')
-
-// ---- model catalog ---------------------------------------------------------
-
-interface CatalogEntry {
-  id: string
-  enabled: boolean
-  colA: number
-  colB: number
+export const MODEL = 'qwen/qwen3-8b'
+export const LIMITS = {
+  maxSteps: 6,
+  maxOutputTokens: 800,
+  maxTokensPerRun: 20_000,
+  callTimeoutMs: 420_000,
+  runTimeoutMs: 45 * 60_000,
 }
+export const DEFAULT_DAILY_CAP = 10
+export const MIN_DAILY_CAP = 0.5
+export const MAX_DAILY_CAP = 200
+const PAUSE_MS = 60 * 60_000
+const PAUSE_UNPAID_MS = 10 * 60_000
+const SELFTEST_MS = 24 * 3600_000
+/** Measured fee per direct session on 2026-11-30. */
+const FEE_FLOP = 0.0085
+/** How much of the daily cap may be spent right away; the rest opens up as the day goes on. */
+const PACE_BURST = 1.5
 
-/** Fallback catalog. The two numeric columns are carried as given until their labels are confirmed. */
-export const STATIC_CATALOG: CatalogEntry[] = [
-  { id: 'qwen3-30b-a3b-fp8', enabled: true, colA: 1, colB: 7 },
-  { id: 'qwen3-4b', enabled: true, colA: 67, colB: 9 },
-  { id: 'qwen2.5-7b-instruct', enabled: true, colA: 79, colB: 16 },
-  { id: 'qwen2.5-coder-7b-instruct', enabled: false, colA: 3, colB: 16 },
-  { id: 'qwen3-8b', enabled: true, colA: 341, colB: 17 },
-  { id: 'qwen2.5-14b-instruct', enabled: true, colA: 6, colB: 30 },
-  { id: 'qwen3-14b', enabled: true, colA: 91, colB: 30 },
-]
+export const miner = () => ({
+  miner: env('FLOP_MINER') || '5Hp8CSPJt8L5c7dWtJ2ewfCLMEjzZXkb4jaDXqzXvuQUcpWP',
+  endpoint: env('FLOP_MINER_ENDPOINT') || 'https://flop.ultimateprod.com',
+  escrowFlop: 0.1,
+})
+export const callCost = () => miner().escrowFlop + FEE_FLOP
+
+const round = (n: number) => Math.round(n * 1e6) / 1e6
+const today = () => new Date(now()).toISOString().slice(0, 10)
 
 export interface ModelInfo {
   id: string
   enabled: boolean
-  /** true/false when the live gateway catalog answered, null when it could not be reached. */
-  live: boolean | null
-  colA: number | null
-  colB: number | null
 }
-
-const norm = (s: string) => s.toLowerCase().replace(/^.*\//, '')
-
-const cache = singleton('flopModels', () => ({ at: 0, ids: null as string[] | null, error: null as string | null }))
-
-export async function listModels(force = false): Promise<{ models: ModelInfo[]; gateway: string; liveOk: boolean; error: string | null }> {
-  if (force || now() - cache.at > 60_000) {
-    try {
-      const r = await fetch(`${gatewayUrl()}/models`, { signal: AbortSignal.timeout(10_000) })
-      if (!r.ok) throw new Error(`Gateway answered ${r.status}`)
-      const j = (await r.json()) as { data?: Array<{ id?: string }> } | Array<{ id?: string }>
-      const arr = Array.isArray(j) ? j : (j.data ?? [])
-      cache.ids = arr.map((m) => m.id).filter((x): x is string => typeof x === 'string')
-      cache.error = null
-    } catch (e) {
-      cache.ids = null
-      cache.error = (e as Error).message
-    }
-    cache.at = now()
-  }
-  const liveIds = cache.ids
-  const models: ModelInfo[] = []
-  const seen = new Set<string>()
-  for (const c of STATIC_CATALOG) {
-    const match = liveIds?.find((id) => norm(id) === c.id)
-    models.push({
-      id: match ?? c.id,
-      enabled: c.enabled,
-      live: liveIds ? Boolean(match) : null,
-      colA: c.colA,
-      colB: c.colB,
-    })
-    seen.add(norm(match ?? c.id))
-  }
-  for (const id of liveIds ?? []) {
-    if (!seen.has(norm(id))) models.push({ id, enabled: true, live: true, colA: null, colB: null })
-  }
-  return { models, gateway: gatewayUrl(), liveOk: Boolean(liveIds), error: cache.error }
-}
-
-export async function isModelSelectable(id: string): Promise<boolean> {
-  const { models } = await listModels()
-  const m = models.find((x) => x.id === id)
-  return Boolean(m && m.enabled && m.live !== false)
-}
+export const listModels = () => ({ models: [{ id: MODEL, enabled: true }] as ModelInfo[], miner: miner().endpoint })
+export const isModelSelectable = (id: string) => id === MODEL
 
 // ---- errors ----------------------------------------------------------------
 
-export type FlopErrorKind = 'auth' | 'quota' | 'rate' | 'server' | 'bad_request' | 'network' | 'timeout' | 'aborted'
+/** funds / cap / paused / selftest: nothing was paid, the run waits. call: a paid call failed, the run ends. */
+export type FlopErrorKind = 'funds' | 'cap' | 'paused' | 'selftest' | 'wallet' | 'call' | 'aborted'
 
 export class FlopError extends Error {
   constructor(
     public kind: FlopErrorKind,
     message: string,
-    public status = 0,
-    public retryAfterMs?: number,
   ) {
     super(message)
   }
-  /** The owner's key cannot be used until they act. */
-  get keyBlocked() {
-    return this.kind === 'auth' || this.kind === 'quota'
+  /** The run did not fail; it should continue once the wallet can pay again. */
+  get waits() {
+    return this.kind === 'funds' || this.kind === 'cap' || this.kind === 'paused' || this.kind === 'selftest' || this.kind === 'wallet'
   }
 }
 
-function classify(status: number, body: string): FlopErrorKind {
-  const b = body.toLowerCase()
-  if (status === 401) return 'auth'
-  if (status === 402) return 'quota'
-  if (status === 403) return /quota|exhaust|budget|limit|allowance|insufficient/.test(b) ? 'quota' : 'auth'
-  if (status === 429) return /quota|exhaust|allowance|insufficient/.test(b) ? 'quota' : 'rate'
-  if (status >= 500) return 'server'
-  return 'bad_request'
+// ---- wallets ---------------------------------------------------------------
+
+export const walletOf = (owner: string): FlopWalletRec | undefined => db().users[owner]?.flop
+
+function secretOf(w: FlopWalletRec): chain.FlopSecret {
+  return JSON.parse(decryptSecret(w.enc)) as chain.FlopSecret
 }
 
-// ---- per-key gate (concurrency + spacing) ----------------------------------
-
-class Gate {
-  private active = 0
-  private waiters: Array<() => void> = []
-  constructor(private max: number) {}
-  async acquire() {
-    if (this.active < this.max) {
-      this.active++
-      return
-    }
-    await new Promise<void>((r) => this.waiters.push(r))
-    this.active++
-  }
-  release() {
-    this.active--
-    this.waiters.shift()?.()
+async function newRecord(secret: chain.FlopSecret): Promise<FlopWalletRec> {
+  const pair = await chain.pairOf(secret)
+  return {
+    address: pair.address,
+    enc: encryptSecret(JSON.stringify(secret)),
+    createdAt: now(),
+    dailyCap: DEFAULT_DAILY_CAP,
+    autoRefill: true,
+    spend: {},
+    faucet: { grants: [] },
+    pausedUntil: 0,
   }
 }
 
-const gates = singleton('flopGates', () => new Map<string, Gate>())
-const gateFor = (key: string) => {
-  const id = createHash('sha256').update(key).digest('hex').slice(0, 16)
-  let g = gates.get(id)
-  if (!g) {
-    g = new Gate(Math.max(1, Number(env('FLOP_KEY_CONCURRENCY')) || 4))
-    gates.set(id, g)
+const creating = singleton('flopCreating', () => new Map<string, Promise<FlopWalletRec>>())
+
+/** Every player gets their own wallet, so their compute spend is theirs. */
+export function ensureWallet(owner: string): Promise<FlopWalletRec> {
+  const existing = walletOf(owner)
+  if (existing) return Promise.resolve(existing)
+  let p = creating.get(owner)
+  if (!p) {
+    p = (async () => {
+      const rec = await newRecord(await chain.newSecret())
+      const user = db().users[owner]
+      user.flop ??= rec
+      save()
+      return user.flop
+    })().finally(() => creating.delete(owner))
+    creating.set(owner, p)
   }
-  return g
+  return p
 }
 
-// ---- chat ------------------------------------------------------------------
+/** Replace the wallet with one the owner brings. The old one is kept (encrypted) so funds are not lost. */
+export async function importWallet(owner: string, secret: chain.FlopSecret): Promise<FlopWalletRec> {
+  let rec: FlopWalletRec
+  try {
+    rec = await newRecord(secret)
+  } catch {
+    throw new FlopError('wallet', 'Could not open that wallet. Check the phrase, or the keystore file and its password.')
+  }
+  if (Object.values(db().users).some((u) => u.address !== owner && u.flop?.address === rec.address)) {
+    throw new FlopError('wallet', 'That wallet is already used by another player here.')
+  }
+  const user = db().users[owner]
+  const old = user.flop
+  if (old) {
+    if (old.address === rec.address) return old
+    user.oldFlopWallets = [...(user.oldFlopWallets ?? []), { address: old.address, enc: old.enc }]
+    rec.dailyCap = old.dailyCap
+    rec.autoRefill = old.autoRefill
+    rec.spend = old.spend
+  }
+  user.flop = rec
+  save()
+  return rec
+}
+
+export async function exportWallet(owner: string, password: string) {
+  const w = await ensureWallet(owner)
+  return chain.exportKeystore(secretOf(w), password)
+}
+
+export async function refreshBalance(owner: string): Promise<number | null> {
+  const w = walletOf(owner)
+  if (!w) return null
+  try {
+    w.balance = await withTimeout(chain.balanceOf(secretOf(w)), 120_000, 'Balance check timed out')
+    w.balanceAt = now()
+    w.balanceError = undefined
+  } catch (e) {
+    w.balanceError = (e as Error).message.slice(0, 200)
+  }
+  save()
+  return w.balanceError ? null : (w.balance ?? null)
+}
+
+export function spentToday(w: FlopWalletRec) {
+  return w.spend[today()] ?? { calls: 0, failed: 0, flop: 0 }
+}
+
+function addSpend(w: FlopWalletRec, day: string, patch: { calls?: number; failed?: number; flop?: number }) {
+  const d = (w.spend[day] ??= { calls: 0, failed: 0, flop: 0 })
+  d.calls += patch.calls ?? 0
+  d.failed += patch.failed ?? 0
+  d.flop = round(Math.max(0, d.flop + (patch.flop ?? 0)))
+  for (const old of Object.keys(w.spend).sort().slice(0, -30)) delete w.spend[old]
+  save()
+}
+
+/** Seconds until the pacing allowance covers one more call (0 = now). Keeps agents working all day. */
+export function paceWaitSeconds(w: FlopWalletRec): number {
+  const burst = Number(env('FLOP_PACE_BURST')) || PACE_BURST
+  const allowed = Math.min(w.dailyCap, burst + (w.dailyCap * (now() % 86_400_000)) / 86_400_000)
+  const over = spentToday(w).flop + callCost() - allowed
+  return over <= 0 ? 0 : Math.ceil((over / w.dailyCap) * 86_400)
+}
+
+/** Why this wallet cannot pay right now, from what is already known (no chain reads). */
+export function walletState(owner: string): { state: WalletState; message: string } {
+  const w = walletOf(owner)
+  if (!w) return { state: 'missing', message: 'No FLOP wallet yet.' }
+  if (w.pausedUntil > now()) return { state: 'paused', message: w.pauseReason ?? 'Paused after an error.' }
+  if (spentToday(w).flop + callCost() > w.dailyCap) return { state: 'capped', message: `Daily cap of ${w.dailyCap} FLOP reached. It resets at 00:00 UTC.` }
+  if (w.balance !== undefined && w.balance < callCost()) return { state: 'low', message: `Not enough FLOP for one call (${round(callCost())}). Refill the wallet.` }
+  return { state: 'ok', message: 'Ready' }
+}
+
+// ---- instance-wide breaker -------------------------------------------------
+
+const health = singleton('flopHealth', () => ({ failures: 0, pausedUntil: 0, reason: '' }))
+export const minerHealth = () => ({ consecutiveFailures: health.failures, pausedUntil: health.pausedUntil > now() ? health.pausedUntil : 0, reason: health.pausedUntil > now() ? health.reason : '' })
+
+export function clearPauses() {
+  health.failures = 0
+  health.pausedUntil = 0
+  for (const u of Object.values(db().users)) if (u.flop) u.flop.pausedUntil = 0
+  save()
+}
+
+// ---- paid call -------------------------------------------------------------
 
 export interface ChatMsg {
   role: 'system' | 'user' | 'assistant'
@@ -156,138 +207,213 @@ export interface ChatResult {
   promptTokens: number
   completionTokens: number
   totalTokens: number
+  flop: number
 }
 
-export async function chat(
-  apiKey: string,
-  req: { model: string; messages: ChatMsg[]; temperature?: number; maxTokens?: number },
-  signal?: AbortSignal,
-): Promise<ChatResult> {
-  const gate = gateFor(apiKey)
-  await gate.acquire()
+function withTimeout<T>(p: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  p.catch(() => {})
+  return Promise.race([
+    p,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(message)), ms)
+    }),
+  ]).finally(() => clearTimeout(timer))
+}
+
+class Gate {
+  private active = 0
+  private waiters: Array<() => void> = []
+  constructor(private max: number) {}
+  async acquire() {
+    if (this.active >= this.max) await new Promise<void>((r) => this.waiters.push(r))
+    else this.active++
+  }
+  release() {
+    const next = this.waiters.shift()
+    if (next) next()
+    else this.active--
+  }
+}
+const gates = singleton('flopGates', () => new Map<string, Gate>())
+const gate = (id: string, max: number) => {
+  let g = gates.get(id)
+  if (!g) gates.set(id, (g = new Gate(max)))
+  return g
+}
+
+const estimateTokens = (messages: ChatMsg[]) => Math.ceil(messages.reduce((n, m) => n + m.content.length, 0) / 4)
+
+async function paidCall(owner: string, req: { messages: ChatMsg[]; maxTokens: number }, signal?: AbortSignal): Promise<ChatResult> {
+  const w = await ensureWallet(owner)
+  if (signal?.aborted) throw new FlopError('aborted', 'Run cancelled')
+  if (health.pausedUntil > now()) throw new FlopError('paused', `The miner is failing, so all agents are waiting. Last error: ${health.reason}`)
+  if (w.pausedUntil > now()) throw new FlopError('paused', w.pauseReason ?? 'Paused after an error')
+  if (spentToday(w).flop + callCost() > w.dailyCap) throw new FlopError('cap', `Daily cap of ${w.dailyCap} FLOP reached`)
+
+  const before = await refreshBalance(owner)
+  if (before === null) throw new FlopError('paused', `Could not read the wallet balance: ${w.balanceError}`)
+  if (before < callCost()) throw new FlopError('funds', `Wallet has ${round(before)} FLOP, one call needs ${round(callCost())}`)
+
+  const day = today()
+  addSpend(w, day, { flop: callCost() }) // reserve first
+  const m = miner()
+  // The real cost is what left the wallet. A refill landing mid-call would hide it, then the reservation stays.
+  const settle = async (ok: boolean) => {
+    const after = await refreshBalance(owner)
+    const diff = after === null ? -1 : before - after
+    const real = diff > 0 && diff <= callCost() * 2 ? diff : ok ? callCost() : diff === 0 ? 0 : callCost()
+    addSpend(w, day, { flop: real - callCost(), calls: ok ? 1 : 0, failed: ok ? 0 : 1 })
+    return round(real)
+  }
   try {
-    let lastErr: FlopError | null = null
-    for (let attempt = 0; attempt < 3; attempt++) {
-      if (signal?.aborted) throw new FlopError('aborted', 'Run cancelled')
-      try {
-        const sig = signal ? AbortSignal.any([signal, AbortSignal.timeout(120_000)]) : AbortSignal.timeout(120_000)
-        const r = await fetch(`${gatewayUrl()}/chat/completions`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
-          body: JSON.stringify({
-            model: req.model,
-            messages: req.messages,
-            temperature: req.temperature ?? 0.2,
-            max_tokens: req.maxTokens ?? 1024,
-            stream: false,
-          }),
-          signal: sig,
-        })
-        const text = await r.text()
-        if (!r.ok) {
-          const retry = Number(r.headers.get('retry-after'))
-          throw new FlopError(classify(r.status, text), `Gateway answered ${r.status}${text ? `: ${text.slice(0, 200)}` : ''}`, r.status, retry ? retry * 1000 : undefined)
-        }
-        const j = JSON.parse(text) as {
-          choices?: Array<{ message?: { content?: string | null } }>
-          usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number }
-        }
-        const content = j.choices?.[0]?.message?.content
-        if (typeof content !== 'string') throw new FlopError('server', 'Gateway returned no message content', r.status)
-        return {
-          content,
-          promptTokens: j.usage?.prompt_tokens ?? 0,
-          completionTokens: j.usage?.completion_tokens ?? 0,
-          totalTokens: j.usage?.total_tokens ?? (j.usage?.prompt_tokens ?? 0) + (j.usage?.completion_tokens ?? 0),
-        }
-      } catch (e) {
-        const err =
-          e instanceof FlopError
-            ? e
-            : (e as Error).name === 'TimeoutError'
-              ? new FlopError('timeout', 'Gateway timed out')
-              : (e as Error).name === 'AbortError'
-                ? new FlopError('aborted', 'Run cancelled')
-                : new FlopError('network', `Network error: ${(e as Error).message}`)
-        lastErr = err
-        if (!['rate', 'server', 'network', 'timeout'].includes(err.kind) || attempt === 2) throw err
-        await sleep(err.retryAfterMs ?? 1000 * 2 ** attempt + Math.random() * 400)
-      }
+    const maxTokens = Math.min(LIMITS.maxOutputTokens, req.maxTokens)
+    const r = await withTimeout(
+      chain.runSession(secretOf(w), { ...m, model: MODEL, messages: req.messages, maxTokens }),
+      LIMITS.callTimeoutMs,
+      `The miner did not finish within ${LIMITS.callTimeoutMs / 1000}s`,
+    )
+    health.failures = 0
+    const flop = await settle(true)
+    const promptTokens = r.promptTokens || estimateTokens(req.messages)
+    const completionTokens = r.completionTokens || Math.ceil(r.content.length / 4)
+    return { content: r.content, promptTokens, completionTokens, totalTokens: promptTokens + completionTokens, flop }
+  } catch (e) {
+    const message = (e as Error).message.slice(0, 240)
+    // A timed-out session can still settle later, so it keeps the full reservation.
+    let paid = callCost()
+    if (/did not finish within/.test(message)) addSpend(w, day, { failed: 1 })
+    else paid = await settle(false)
+    // Proven unpaid (the balance did not move) is usually a chain or network blip: wait less.
+    const wait = paid === 0 ? PAUSE_UNPAID_MS : PAUSE_MS
+    w.pausedUntil = now() + wait
+    w.pauseReason = `A FLOP call failed (${paid === 0 ? 'nothing was paid' : 'it may have been paid'}): ${message}. Waiting ${wait / 60_000} minutes.`
+    if (++health.failures >= 3) {
+      health.pausedUntil = now() + PAUSE_MS
+      health.reason = message
     }
-    throw lastErr ?? new FlopError('network', 'Unknown gateway failure')
-  } finally {
-    gate.release()
+    save()
+    console.error(`[flop] paid call failed for ${owner.slice(0, 10)}: ${message}`)
+    throw new FlopError('call', `Paid FLOP call failed: ${message}`)
   }
 }
 
-// ---- keys ------------------------------------------------------------------
-
-export interface KeyInfo {
-  state: KeyState
-  remainingQuota?: number
-  expiresAt?: number
-  message?: string
+/** One paid model call. Queued per wallet and limited across the instance. */
+export async function chat(owner: string, req: { messages: ChatMsg[]; maxTokens?: number }, signal?: AbortSignal): Promise<ChatResult> {
+  const mine = gate(`w:${owner}`, 1)
+  await mine.acquire()
+  try {
+    const all = gate('miner', Math.max(1, Number(env('FLOP_MINER_CONCURRENCY')) || 2))
+    await all.acquire()
+    try {
+      const msgs = req.messages.map((x, i) => (i === 0 && x.role === 'system' ? { ...x, content: `${x.content}\n/no_think` } : x))
+      return await paidCall(owner, { messages: msgs, maxTokens: req.maxTokens ?? LIMITS.maxOutputTokens }, signal)
+    } finally {
+      all.release()
+    }
+  } finally {
+    mine.release()
+  }
 }
 
-export async function fetchKeyInfo(apiKey: string): Promise<KeyInfo> {
+// ---- self-test gate --------------------------------------------------------
+
+const TEST_SYSTEM = [
+  'You complete tasks only by calling tools. Reply with exactly ONE JSON object per turn and nothing else:',
+  '{"thought": "brief reasoning", "action": "<tool name>", "input": {...}}',
+  'Tools:',
+  '- calc: exact calculator. Example input: {"expression": "2+3"}',
+  '- submit_answer: submit the final answer. Input: {"answer": "<integer>"}',
+  'Never write a tool result yourself.',
+].join('\n')
+
+type Parsed = { action: string; input: Record<string, unknown> } | null
+const SELFTESTS: Array<{ messages: ChatMsg[]; ok: (a: Parsed) => boolean }> = [
+  { messages: [{ role: 'user', content: 'Use the calculator to compute 123 * 457.' }], ok: (a) => a?.action === 'calc' && /123/.test(String(a.input.expression)) && /457/.test(String(a.input.expression)) },
+  {
+    messages: [
+      { role: 'user', content: 'What is 17 + 25? Use the calculator, then submit.' },
+      { role: 'assistant', content: '{"thought":"compute","action":"calc","input":{"expression":"17+25"}}' },
+      { role: 'user', content: 'Observation: 42' },
+    ],
+    ok: (a) => a?.action === 'submit_answer' && String(a.input.answer).trim() === '42',
+  },
+  { messages: [{ role: 'user', content: 'You already know the answer is 7. Submit it.' }], ok: (a) => a?.action === 'submit_answer' && String(a.input.answer).trim() === '7' },
+]
+
+const testing = singleton('flopSelftest', () => ({ running: null as Promise<void> | null }))
+
+export const selftestView = () => db().settings.selftest ?? null
+
+/**
+ * The model must use tools correctly before any agent spends FLOP on a problem.
+ * The verdict is shared by the whole instance for 24h; whoever triggers it pays the 3 calls.
+ */
+export async function ensureSelftest(owner: string, parse: (text: string) => Parsed, log?: (line: string) => void): Promise<void> {
+  const key = `${miner().miner}|${MODEL}`
+  const fresh = () => {
+    const s = db().settings.selftest
+    return s && s.key === key && now() - s.at < SELFTEST_MS ? s : null
+  }
+  if (testing.running) await testing.running.catch(() => {})
+  const known = fresh()
+  if (known) {
+    if (!known.ok) throw new FlopError('selftest', `The model failed the tool-use self-test (${known.passed}/${SELFTESTS.length}). Agents wait until the next check.`)
+    return
+  }
+  const job = (async () => {
+    let passed = 0
+    for (const [i, t] of SELFTESTS.entries()) {
+      const r = await chat(owner, { messages: [{ role: 'system', content: TEST_SYSTEM }, ...t.messages], maxTokens: 300 })
+      const good = t.ok(parse(r.content))
+      if (good) passed++
+      log?.(`Self-test ${i + 1}/${SELFTESTS.length}: ${good ? 'passed' : 'failed'} (${r.flop} FLOP)`)
+      if (!good) break
+    }
+    db().settings.selftest = { key, at: now(), ok: passed === SELFTESTS.length, passed }
+    save()
+  })()
+  testing.running = job
   try {
-    const r = await fetch(`${gatewayUrl()}/keys/me`, {
-      headers: { authorization: `Bearer ${apiKey}` },
-      signal: AbortSignal.timeout(10_000),
-    })
-    if (r.status === 401 || r.status === 403) return { state: 'invalid', message: 'The gateway rejected this key' }
-    if (!r.ok) return { state: 'unknown', message: `Gateway answered ${r.status}` }
-    const j = (await r.json()) as { remaining_quota?: number | string; expires_at?: number | string }
-    const remaining = j.remaining_quota === undefined ? undefined : Number(j.remaining_quota)
-    const exp = j.expires_at === undefined ? undefined : Number(j.expires_at)
-    let state: KeyState = 'ok'
-    if (exp !== undefined && Number.isFinite(exp) && exp < now()) state = 'expired'
-    else if (remaining !== undefined && Number.isFinite(remaining) && remaining <= 0) state = 'exhausted'
-    return {
-      state,
-      remainingQuota: remaining !== undefined && Number.isFinite(remaining) ? remaining : undefined,
-      expiresAt: exp !== undefined && Number.isFinite(exp) ? exp : undefined,
+    await job
+  } finally {
+    testing.running = null
+  }
+  if (!fresh()?.ok) throw new FlopError('selftest', 'The model failed the tool-use self-test. Agents wait until the next check.')
+}
+
+// ---- faucet ----------------------------------------------------------------
+
+/**
+ * One refill attempt for one wallet. The faucet's own limits apply (per wallet and per IP);
+ * a refusal is reported and retried later, never worked around.
+ */
+export async function claimRefill(owner: string, force = false): Promise<string> {
+  const w = await ensureWallet(owner)
+  const f = w.faucet
+  if (!force && f.nextAt && now() < f.nextAt) return f.last?.text ?? 'Waiting before the next claim'
+  if (force && f.last && now() - f.last.at < 60_000) return 'Please wait a minute between claims'
+  // A claim left unconfirmed for a day is given up.
+  if (f.nonce && now() - Number(f.nonce) > 86_400_000) delete f.nonce
+  const nonce = f.nonce ?? String(now())
+  f.nonce = nonce
+  f.nextAt = now() + 10 * 60_000
+  save()
+  try {
+    const r = await withTimeout(chain.claimFaucet(secretOf(w), nonce), 150_000, 'The faucet did not answer')
+    f.last = { at: now(), outcome: r.outcome, text: r.granted ? `Refilled ${r.amount ?? ''} FLOP` : r.text }
+    if (r.granted) {
+      delete f.nonce
+      f.grants = [...f.grants, { at: now(), amount: r.amount, tx: r.tx }].slice(-30)
+      f.nextAt = now() + 60 * 60_000
+      await refreshBalance(owner)
+    } else if (r.outcome === 'refused') {
+      delete f.nonce
+      f.nextAt = now() + 60 * 60_000
     }
   } catch (e) {
-    return { state: 'unknown', message: (e as Error).message }
+    f.last = { at: now(), outcome: 'error', text: (e as Error).message.slice(0, 240) }
   }
-}
-
-export interface ResolvedKey {
-  key: string
-  source: 'owner' | 'shared'
-}
-
-/** The owner's own key, or the shared demo key when the owner has none. */
-export function resolveKey(owner: string): ResolvedKey | null {
-  const u = db().users[owner]
-  if (u?.flopKeyEnc) {
-    try {
-      return { key: decryptSecret(u.flopKeyEnc), source: 'owner' }
-    } catch {
-      return null
-    }
-  }
-  const shared = env('FLOP_API_KEY')
-  return shared ? { key: shared, source: 'shared' } : null
-}
-
-export function setKeyStatus(owner: string, info: KeyInfo) {
-  const u = db().users[owner]
-  if (!u) return
-  u.keyStatus = { state: info.state, checkedAt: now(), remainingQuota: info.remainingQuota, expiresAt: info.expiresAt }
   save()
-}
-
-/** Re-check an owner's key and record the result. */
-export async function refreshOwnerKey(owner: string): Promise<KeyInfo> {
-  const k = resolveKey(owner)
-  if (!k) {
-    const info: KeyInfo = { state: 'missing' }
-    setKeyStatus(owner, info)
-    return info
-  }
-  const info = await fetchKeyInfo(k.key)
-  setKeyStatus(owner, info)
-  return info
+  return f.last.text
 }

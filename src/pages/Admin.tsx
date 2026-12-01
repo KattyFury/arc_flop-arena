@@ -12,10 +12,9 @@ interface AdminStatus {
   queue: { active: number; maxGlobal: number; maxPerOwner: number; counts: Record<string, number> }
   circle: { configured: boolean; signer: 'circle' | 'local'; verifierWalletId: string | null; verifierAddress: string | null; verifierUsdc: string | null; certificateAddress: string | null }
   certs: Array<{ agentId: string; status: string; error: string | null; attempts: number; txHash: string | null }>
-  users: Array<{ address: string; key: string }>
+  users: Array<{ address: string; wallet: string }>
   batches: number
-  gateway: string
-  sharedKey: boolean
+  miner: { endpoint: string; consecutiveFailures: number; pausedUntil: number; reason: string; selftest: { ok: boolean; passed: number; at: number } | null }
   devTools: boolean
 }
 
@@ -73,12 +72,13 @@ function Panel() {
           <div className="mt-3 flex flex-wrap gap-2">
             {Object.entries(data.queue.counts).map(([k, v]) => <span key={k} className="chip tabular-nums">{k.replace('_', ' ')} {v}</span>)}
           </div>
-          <p className="mt-3 text-xs text-subtle">Gateway {data.gateway}. {data.sharedKey ? 'Shared demo key set.' : 'No shared key.'} {data.users.length} players.</p>
+          <p className="mt-3 text-xs text-subtle">Miner {data.miner.endpoint}. Self-test: {data.miner.selftest ? (data.miner.selftest.ok ? 'passed' : 'failed') : 'not run yet'}. {data.miner.pausedUntil ? `All agents paused: ${data.miner.reason}` : ''} {data.users.length} players.</p>
         </div>
       </section>
 
       <section className="card space-y-4 p-5">
         <h2 className="display text-lg font-semibold text-ink">Actions</h2>
+        <Action label="Lift FLOP pauses" hint="After a miner or chain problem: clears pauses and runs the self-test again (3 paid calls)." onRun={async () => { await api('/api/admin/flop-reset', { method: 'POST', body: {} }); await refresh() }} />
         <Action label="Create verifier wallet" hint="One time. Then fund it with test USDC for gas." onRun={async () => { await api('/api/admin/setup-verifier', { method: 'POST', body: {} }); await refresh() }} />
         <Action label="Write pending certificates" hint="Retries failed or waiting onchain writes." onRun={async () => { await api('/api/admin/process-certs', { method: 'POST', body: {} }); await refresh() }} />
         <div className="flex flex-wrap items-center gap-3">

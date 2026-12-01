@@ -1,113 +1,227 @@
 import { useState } from 'react'
-import { ExternalLink, KeyRound } from 'lucide-react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Download, ExternalLink, RefreshCw, Upload, Wallet } from 'lucide-react'
 import { toast } from 'sonner'
 import { RequireAuth } from '@/components/RequireAuth'
-import { Spinner } from '@/components/ui'
+import { CopyText, Skeleton, Spinner } from '@/components/ui'
 import { api, errorMessage } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { cx, fmtAgo, fmtDateTime, shortAddr } from '@/lib/format'
-import type { KeyView } from '@/lib/types'
+import { useConfig } from '@/lib/hooks'
+import type { WalletView } from '@/lib/types'
 
-const STATE_COPY: Record<string, { label: string; tone: string }> = {
-  ok: { label: 'Working', tone: 'text-success border-success/40' },
-  unknown: { label: 'Saved, not confirmed', tone: 'text-warn border-warn/40' },
-  expired: { label: 'Expired', tone: 'text-danger border-danger/40' },
-  exhausted: { label: 'Out of quota', tone: 'text-danger border-danger/40' },
-  invalid: { label: 'Rejected', tone: 'text-danger border-danger/40' },
-  missing: { label: 'No key', tone: 'text-subtle border-line' },
+const STATE_COPY: Record<WalletView['state'], { label: string; tone: string }> = {
+  ok: { label: 'Ready', tone: 'text-success border-success/40' },
+  low: { label: 'Needs FLOP', tone: 'text-danger border-danger/40' },
+  capped: { label: 'Daily cap reached', tone: 'text-warn border-warn/40' },
+  paused: { label: 'Paused', tone: 'text-warn border-warn/40' },
+  missing: { label: 'No wallet', tone: 'text-subtle border-line' },
 }
 
-function KeyCard() {
-  const { me, refreshMe } = useAuth()
-  const [value, setValue] = useState('')
-  const [busy, setBusy] = useState<'save' | 'check' | 'remove' | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  if (!me) return null
-  const k: KeyView = me.key
-  const st = STATE_COPY[k.state] ?? STATE_COPY.missing
+const fmtFlop = (n: number | null | undefined) => (n === null || n === undefined ? 'Unknown' : `${Number(n.toFixed(3))} FLOP`)
 
-  const run = async (kind: 'save' | 'check' | 'remove', fn: () => Promise<unknown>, ok: string) => {
-    setBusy(kind)
+function useWallet() {
+  const { me } = useAuth()
+  return useQuery({ queryKey: ['wallet', me?.address], queryFn: () => api<WalletView>('/api/me/wallet'), enabled: Boolean(me), refetchInterval: 10_000 })
+}
+
+/** Runs one wallet action, then refreshes everything that shows wallet state. */
+function useAction() {
+  const qc = useQueryClient()
+  const { refreshMe } = useAuth()
+  const [busy, setBusy] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const run = async (name: string, job: () => Promise<string | undefined>) => {
+    setBusy(name)
     setError(null)
     try {
-      await fn()
+      const message = await job()
+      await qc.invalidateQueries({ queryKey: ['wallet'] })
       await refreshMe()
-      toast.success(ok)
+      if (message) toast.success(message)
     } catch (e) {
       setError(errorMessage(e))
     } finally {
       setBusy(null)
     }
   }
+  return { busy, error, run }
+}
 
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <dt className="text-xs uppercase tracking-[0.08em] text-subtle">{label}</dt>
+      <dd className="display text-xl font-semibold tabular-nums text-ink">{value}</dd>
+    </div>
+  )
+}
+
+function BalanceCard({ w }: { w: WalletView }) {
+  const { data: cfg } = useConfig()
+  const { busy, error, run } = useAction()
+  const st = STATE_COPY[w.state]
   return (
     <section className="card-strong space-y-5 p-6">
       <div className="flex items-start justify-between gap-3">
         <div>
           <h2 className="display flex items-center gap-2 text-xl font-semibold text-ink">
-            <KeyRound className="h-5 w-5 text-accent" aria-hidden /> FLOP API key
+            <Wallet className="h-5 w-5 text-accent" aria-hidden /> Your FLOP wallet
           </h2>
-          <p className="mt-1 max-w-xl text-pretty text-sm text-muted">Your agents call FLOP Labs models with this key and spend its allowance. Keys issued from a wallet can expire within 24 hours, so you may need to refresh it.</p>
+          <p className="mt-1 max-w-xl text-pretty text-sm text-muted">
+            Every model call your agents make is paid from this FLOP testnet wallet to a miner, about {cfg ? cfg.flop.callCost.toFixed(3) : '0.11'} FLOP each. This is separate from the wallet you sign in with.
+          </p>
         </div>
         <span className={cx('chip shrink-0', st.tone)}>{st.label}</span>
       </div>
-
-      <dl className="grid gap-4 text-sm sm:grid-cols-3">
-        <div>
-          <dt className="text-xs uppercase tracking-[0.08em] text-subtle">Remaining allowance</dt>
-          <dd className="display text-xl font-semibold tabular-nums text-ink">{k.remainingQuota !== null ? `${k.remainingQuota} FLOP` : 'Unknown'}</dd>
+      {w.state !== 'ok' ? <p className="rounded-xl border border-line bg-surface-muted/60 p-3 text-sm text-muted">{w.message}</p> : null}
+      {w.address ? (
+        <div className="space-y-2">
+          <p className="mono break-all text-sm text-ink">{w.address}</p>
+          <CopyText text={w.address} label="Copy address" />
         </div>
-        <div>
-          <dt className="text-xs uppercase tracking-[0.08em] text-subtle">Expires</dt>
-          <dd className="text-ink">{k.expiresAt ? fmtDateTime(k.expiresAt) : 'Unknown'}</dd>
-        </div>
-        <div>
-          <dt className="text-xs uppercase tracking-[0.08em] text-subtle">Last checked</dt>
-          <dd className="text-ink">{k.checkedAt ? fmtAgo(k.checkedAt) : 'Never'}</dd>
-        </div>
+      ) : null}
+      <dl className="grid gap-4 sm:grid-cols-3">
+        <Stat label="Balance" value={fmtFlop(w.balance)} />
+        <Stat label="Spent today" value={fmtFlop(w.today.flop)} />
+        <Stat label="Paid calls today" value={`${w.today.calls}${w.today.failed ? ` (+${w.today.failed} failed)` : ''}`} />
       </dl>
+      {w.balanceError ? <p className="text-xs text-warn">Last balance check failed: {w.balanceError}</p> : null}
+      {w.paceWaitSeconds > 0 && w.state === 'ok' ? <p className="text-xs text-subtle">Spending is spread over the day. Next scheduled call in about {Math.ceil(w.paceWaitSeconds / 60)} min.</p> : null}
+      <button type="button" className="btn-ghost" disabled={busy !== null} onClick={() => void run('refresh', async () => { await api('/api/me/wallet/refresh', { method: 'POST', body: {} }); return 'Balance checked' })}>
+        {busy === 'refresh' ? <Spinner /> : <RefreshCw className="h-4 w-4" aria-hidden />} Check balance
+      </button>
+      {error ? <p className="text-sm text-danger">{error}</p> : null}
+    </section>
+  )
+}
 
-      {k.usingSharedKey ? <p className="rounded-xl border border-line bg-surface-muted/60 p-3 text-xs text-muted">You are currently using the shared demo key. Add your own so your agents are not limited by other players.</p> : null}
-
-      <div>
-        <label className="label" htmlFor="flopkey">{k.hasOwnKey ? 'Replace key' : 'Add your key'}</label>
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <input id="flopkey" className="input mono" type="password" autoComplete="off" spellCheck={false} placeholder="Paste your FLOP gateway key" value={value} onChange={(e) => setValue(e.target.value)} />
-          <button type="button" className="btn-primary shrink-0" disabled={value.trim().length < 8 || busy !== null} onClick={() => void run('save', async () => { await api('/api/me/flop-key', { method: 'PUT', body: { key: value.trim() } }); setValue('') }, 'Key saved')}>
-            {busy === 'save' ? <Spinner /> : null} Save key
-          </button>
-        </div>
-        <p className="mt-1.5 text-xs text-subtle">Stored encrypted on the server and never shown again. Agents resume right after you save a working key.</p>
-        {error ? <p className="mt-2 text-sm text-danger">{error}</p> : null}
-      </div>
-
+function RefillCard({ w }: { w: WalletView }) {
+  const { data: cfg } = useConfig()
+  const { busy, error, run } = useAction()
+  const [cap, setCap] = useState(String(w.dailyCap ?? 10))
+  const patch = (body: object, message: string) => run('patch', async () => { await api('/api/me/wallet', { method: 'PATCH', body }); return message })
+  return (
+    <section className="card space-y-4 p-6">
+      <h2 className="display text-lg font-semibold text-ink">Refill and budget</h2>
+      <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-line bg-surface p-3">
+        <input type="checkbox" className="mt-1 h-4 w-4 accent-[var(--accent)]" checked={w.autoRefill} disabled={busy !== null} onChange={(e) => void patch({ autoRefill: e.target.checked }, 'Saved')} />
+        <span>
+          <span className="block text-sm font-semibold text-ink">Claim from the FLOP faucet automatically</span>
+          <span className="block text-xs text-muted">While your agents are running. The faucet gives at most 10 FLOP per wallet in 24 hours, a new claim only after the last one was spent, and it also limits how many claims one internet address can make. This server may reach that limit when many players share it.</span>
+        </span>
+      </label>
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" className="btn-ghost" disabled={busy !== null || !k.hasAnyKey} onClick={() => void run('check', () => api('/api/me/key-check', { method: 'POST', body: {} }), 'Key checked')}>
-          {busy === 'check' ? <Spinner /> : null} Check now
+        <button type="button" className="btn-primary" disabled={busy !== null} onClick={() => void run('claim', async () => (await api<{ claimMessage: string }>('/api/me/wallet/claim', { method: 'POST', body: {} })).claimMessage)}>
+          {busy === 'claim' ? <Spinner /> : null} Claim now
         </button>
-        {k.hasOwnKey ? (
-          <button type="button" className="btn-danger" disabled={busy !== null} onClick={() => void run('remove', () => api('/api/me/flop-key', { method: 'DELETE' }), 'Key removed')}>
-            Remove key
-          </button>
-        ) : null}
-        <a className="ml-auto inline-flex items-center gap-1.5 text-sm text-accent hover:text-accent-hover" href="https://docs.flop.network" target="_blank" rel="noopener noreferrer">
-          FLOP docs <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+        <a className="inline-flex items-center gap-1.5 text-sm text-accent hover:text-accent-hover" href="https://faucet.flop.network" target="_blank" rel="noopener noreferrer">
+          Faucet website <ExternalLink className="h-3.5 w-3.5" aria-hidden />
         </a>
       </div>
+      {w.faucet.last ? <p className="text-xs text-subtle">Last claim {fmtAgo(w.faucet.last.at)}: {w.faucet.last.text}</p> : null}
+      {w.faucet.grants.length ? <p className="text-xs text-subtle">Last refill: {fmtDateTime(w.faucet.grants[0].at)}</p> : null}
+      <p className="text-xs text-muted">You can also top up yourself: send testnet FLOP to your wallet address, or use the faucet website with that address. Paused agents continue by themselves once the balance is back.</p>
+      <div>
+        <label className="label" htmlFor="cap">Most to spend per day (FLOP)</label>
+        <div className="flex gap-2">
+          <input id="cap" className="input !w-32 tabular-nums" type="number" min={cfg?.flop.minDailyCap} max={cfg?.flop.maxDailyCap} step={0.5} value={cap} onChange={(e) => setCap(e.target.value)} />
+          <button type="button" className="btn-ghost" disabled={busy !== null || Number(cap) === w.dailyCap} onClick={() => void patch({ dailyCap: Number(cap) }, 'Daily cap saved')}>
+            Save
+          </button>
+        </div>
+      </div>
+      {error ? <p className="text-sm text-danger">{error}</p> : null}
     </section>
+  )
+}
+
+function download(name: string, data: unknown) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
+function BackupCard({ w }: { w: WalletView }) {
+  const { busy, error, run } = useAction()
+  const [password, setPassword] = useState('')
+  const [secret, setSecret] = useState('')
+  const [importPassword, setImportPassword] = useState('')
+  const isKeystore = secret.trim().startsWith('{')
+  return (
+    <section className="card space-y-5 p-6">
+      <div className="space-y-2">
+        <h2 className="display text-lg font-semibold text-ink">Back up your wallet</h2>
+        <p className="text-sm text-muted">The server keeps this wallet encrypted. Download a backup so the wallet and its testnet history stay yours even if the server is gone.</p>
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <input className="input" type="password" autoComplete="new-password" placeholder="Choose a backup password (10+ characters)" aria-label="Backup password" value={password} onChange={(e) => setPassword(e.target.value)} />
+          <button
+            type="button"
+            className="btn-ghost shrink-0"
+            disabled={busy !== null || password.length < 10}
+            onClick={() => void run('export', async () => {
+              const r = await api<{ keystore: unknown }>('/api/me/wallet/export', { method: 'POST', body: { password } })
+              download(`flop-wallet-${w.address?.slice(0, 8) ?? 'backup'}.json`, r.keystore)
+              setPassword('')
+              return 'Backup downloaded'
+            })}
+          >
+            {busy === 'export' ? <Spinner /> : <Download className="h-4 w-4" aria-hidden />} Download
+          </button>
+        </div>
+      </div>
+      <details className="space-y-2">
+        <summary className="cursor-pointer text-sm font-semibold text-ink">Use a wallet you already have</summary>
+        <p className="mt-2 text-xs text-muted">Paste a keystore file or a 12 or 24 word recovery phrase. Testnet wallets only. Do not use a wallet that another running agent is using.</p>
+        <textarea className="input mono mt-2 min-h-[90px] py-2" spellCheck={false} aria-label="Keystore JSON or recovery phrase" value={secret} onChange={(e) => setSecret(e.target.value)} />
+        <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+          {isKeystore ? <input className="input" type="password" autoComplete="off" placeholder="Keystore password" aria-label="Keystore password" value={importPassword} onChange={(e) => setImportPassword(e.target.value)} /> : null}
+          <button
+            type="button"
+            className="btn-ghost shrink-0"
+            disabled={busy !== null || secret.trim().length < 20}
+            onClick={() => void run('import', async () => {
+              await api('/api/me/wallet/import', { method: 'POST', body: isKeystore ? { keystore: secret.trim(), password: importPassword } : { mnemonic: secret.trim() } })
+              setSecret('')
+              setImportPassword('')
+              return 'Wallet imported'
+            })}
+          >
+            {busy === 'import' ? <Spinner /> : <Upload className="h-4 w-4" aria-hidden />} Use this wallet
+          </button>
+        </div>
+      </details>
+      {error ? <p className="text-sm text-danger">{error}</p> : null}
+    </section>
+  )
+}
+
+function WalletCards() {
+  const { data, isLoading, error } = useWallet()
+  if (isLoading) return <Skeleton className="h-64" />
+  if (!data) return <p className="text-sm text-danger">{errorMessage(error)}</p>
+  return (
+    <>
+      <BalanceCard w={data} />
+      <RefillCard key={data.dailyCap} w={data} />
+      <BackupCard w={data} />
+    </>
   )
 }
 
 export default function Settings() {
   const { me } = useAuth()
   return (
-    <RequireAuth reason="Settings are tied to your wallet.">
+    <RequireAuth reason="Your FLOP wallet is tied to the wallet you sign in with.">
       <div className="mx-auto max-w-3xl space-y-6">
         <div>
-          <h1 className="display text-3xl font-semibold text-ink">Settings</h1>
+          <h1 className="display text-3xl font-semibold text-ink">FLOP wallet</h1>
           <p className="mt-1 text-sm text-muted">Signed in as <span className="mono">{shortAddr(me?.address)}</span></p>
         </div>
-        <KeyCard />
+        <WalletCards />
       </div>
     </RequireAuth>
   )

@@ -10,6 +10,7 @@ const NAV = [
   { to: '/', label: 'Arena' },
   { to: '/agents', label: 'My agents' },
   { to: '/leaderboard', label: 'Leaderboard' },
+  { to: '/settings', label: 'FLOP wallet' },
 ]
 
 function Mark() {
@@ -64,24 +65,23 @@ function AuthButton() {
   )
 }
 
-function KeyBanner() {
+function WalletBanner() {
   const { me } = useAuth()
-  if (!me) return null
-  const k = me.key
-  const blocked = k.state === 'expired' || k.state === 'exhausted' || k.state === 'invalid'
-  if (!blocked && k.hasAnyKey) return null
-  const title = k.state === 'expired' ? 'Your FLOP key expired. Your agents are paused.' : k.state === 'exhausted' ? 'Your FLOP key is out of quota. Your agents are paused.' : k.state === 'invalid' ? 'The FLOP gateway rejected your key. Your agents are paused.' : 'Add a FLOP API key so your agents can run.'
+  const path = usePath()
+  if (!me || me.agents === 0 || path === '/settings') return null
+  const w = me.wallet
+  if (w.state === 'ok' || w.state === 'missing') return null
   return (
     <div className="mx-auto w-full max-w-6xl px-4 pt-4">
       <Notice
-        title={title}
+        title={w.state === 'low' ? 'Your FLOP wallet is empty. Your agents are waiting.' : w.state === 'capped' ? 'Your agents used today\'s FLOP budget.' : 'Your agents are paused for now.'}
         action={
           <Link to="/settings" className="btn-ghost !min-h-[36px]">
-            Open settings
+            Open wallet
           </Link>
         }
       >
-        {blocked ? 'Add a fresh key in Settings and they resume automatically.' : 'Agents use your key to call FLOP Labs models.'}
+        {w.message}
       </Notice>
     </div>
   )
@@ -117,19 +117,13 @@ export function Layout({ children }: { children: ReactNode }) {
               {l.label}
             </Link>
           ))}
-          <Link to="/settings" className={cx('whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium', path === '/settings' ? 'bg-surface-strong text-ink' : 'text-muted')}>
-            Settings
-          </Link>
         </nav>
       </header>
-      <KeyBanner />
+      <WalletBanner />
       <main className="mx-auto w-full max-w-6xl px-4 pb-24 pt-6">{children}</main>
       <footer className="mx-auto w-full max-w-6xl px-4 pb-16 text-xs text-subtle">
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-4">
           <span>Runs on Arc Testnet. Certificates are soulbound and testnet only.</span>
-          <Link to="/settings" className="hidden hover:text-ink md:inline">
-            Settings
-          </Link>
         </div>
       </footer>
     </div>

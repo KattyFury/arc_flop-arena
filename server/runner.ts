@@ -1,11 +1,11 @@
 /**
- * Executes one queued run: resolves the owner's FLOP key, drives the agent
- * loop, then verifies and records the result.
+ * Executes one queued run: checks the self-test gate, drives the agent loop
+ * (every model call paid from the owner's FLOP wallet), then verifies and records the result.
  */
 import { getAspect } from './aspects/math'
-import { runAgentLoop } from './agent-runtime'
+import { extractAction, runAgentLoop } from './agent-runtime'
 import { onSolve } from './certificates'
-import { FlopError, resolveKey, setKeyStatus } from './flop'
+import { FlopError, LIMITS, ensureSelftest } from './flop'
 import { isOpen } from './problems'
 import { archiveTrace, db, now, save, type RunRec, type TraceStep } from './store'
 import { randomHex } from './util'
@@ -29,26 +29,23 @@ export async function executeRun(run: RunRec, signal: AbortSignal): Promise<void
   if (!agent || (!problem && !sample)) return finish(run, 'failed', { outcome: 'error', error: 'Agent or problem no longer exists' })
   if (agent.archived) return finish(run, 'cancelled', { outcome: 'error', error: 'Agent was archived' })
 
-  const key = resolveKey(run.owner)
-  if (!key) {
-    setKeyStatus(run.owner, { state: 'missing' })
-    return finish(run, 'paused_key', { error: 'Add a FLOP API key in Settings to run this agent.' })
-  }
-
   const aspect = getAspect(agent.aspect)
   const target = problem ? { title: problem.title, statement: problem.statement } : { title: sample!.title, statement: sample!.statement }
   run.trace = []
   run.tokens = 0
+  run.flop = 0
   run.error = undefined
 
   const push = (s: Omit<TraceStep, 'i'>) => {
     run.trace.push({ i: run.trace.length, ...s })
     if (s.tokens) run.tokens += s.tokens
+    if (s.flop) run.flop = Math.round(((run.flop ?? 0) + s.flop) * 1e6) / 1e6
     save()
   }
 
   try {
-    const res = await runAgentLoop({ agent, apiKey: key.key, problem: target, signal: AbortSignal.any([signal, AbortSignal.timeout(10 * 60_000)]), push })
+    await ensureSelftest(run.owner, extractAction, (text) => push({ kind: 'system', text }))
+    const res = await runAgentLoop({ agent, owner: run.owner, problem: target, signal: AbortSignal.any([signal, AbortSignal.timeout(LIMITS.runTimeoutMs)]), push })
     run.tokens = res.tokens
     if (signal.aborted) return finish(run, 'cancelled', { outcome: 'error', error: 'Cancelled' })
 
@@ -81,15 +78,16 @@ export async function executeRun(run: RunRec, signal: AbortSignal): Promise<void
   } catch (e) {
     if (signal.aborted) return finish(run, 'cancelled', { outcome: 'error', error: 'Cancelled' })
     if (e instanceof FlopError) {
-      if (e.keyBlocked) {
-        setKeyStatus(run.owner, { state: e.kind === 'quota' ? 'exhausted' : 'expired' })
+      if (e.kind === 'aborted') return finish(run, 'cancelled', { outcome: 'error', error: 'Cancelled' })
+      if (e.waits) {
+        // Nothing was paid for the blocked call. Park the work until the wallet can pay again.
         const { pauseOwner } = await import('./queue')
-        run.trace.push({ i: run.trace.length, kind: 'system', text: e.kind === 'quota' ? 'FLOP key is out of quota. Run paused.' : 'FLOP key was rejected or expired. Run paused.' })
+        run.trace.push({ i: run.trace.length, kind: 'system', text: `${e.message}. Run paused.` })
         finish(run, 'paused_key', { error: e.message })
         pauseOwner(run.owner)
         return
       }
-      run.trace.push({ i: run.trace.length, kind: 'system', text: `Gateway error: ${e.message}`, error: e.kind })
+      run.trace.push({ i: run.trace.length, kind: 'system', text: e.message, error: e.kind })
       return finish(run, 'failed', { outcome: 'error', error: e.message })
     }
     run.trace.push({ i: run.trace.length, kind: 'system', text: `Run failed: ${(e as Error).message}` })

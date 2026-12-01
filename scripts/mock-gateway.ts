@@ -1,12 +1,12 @@
 /**
- * Local stand-in for the FLOP gateway, for offline testing of the agent loop.
+ * Local stand-in for a FLOP miner, for offline testing of the agent loop.
  * It is NOT a model: it pattern-matches a few problem templates and answers
  * through the same tool-call protocol, so the queue, tools, verification and
  * certificate flow can be exercised without spending FLOP.
  *
  * Run:  node --experimental-strip-types scripts/mock-gateway.ts (or bun run scripts/mock-gateway.ts)            (listens on :9999)
- * Point the app at it:  FLOP_GATEWAY_URL=http://127.0.0.1:9999/v1 FLOP_API_KEY=mock-key
- * A key named "expired-key" is answered with 401 to test the paused-key path.
+ * Point the app at it:  FLOP_MOCK_URL=http://127.0.0.1:9999/v1  (also simulates the chain and faucet)
+ * POST /fail-next makes the next completion fail; GET /count tells how many were requested.
  */
 const PORT = Number(process.env.MOCK_PORT) || 9999
 
@@ -80,7 +80,17 @@ function plan(statement: string): { tool: string; input: Record<string, unknown>
   return null
 }
 
+function selftestReply(messages: Msg[]): string {
+  const last = messages[messages.length - 1].content
+  if (last.includes('123 * 457')) return JSON.stringify({ thought: 'compute', action: 'calc', input: { expression: '123*457' } })
+  return JSON.stringify({ thought: 'submit', action: 'submit_answer', input: { answer: last.includes('answer is 7') ? '7' : '42' } })
+}
+
+let failNext = false
+let completions = 0
+
 function reply(messages: Msg[]): string {
+  if (messages[0]?.content.startsWith('You complete tasks only by calling tools')) return selftestReply(messages)
   const problem = messages.find((m) => m.role === 'user')?.content ?? ''
   const assistantTurns = messages.filter((m) => m.role === 'assistant').length
   const p = plan(problem)
@@ -105,14 +115,17 @@ const readBody = async (req: import('node:http').IncomingMessage) => {
 createServer((req, res) => {
   void (async () => {
     const url = new URL(req.url ?? '/', 'http://localhost')
-    const key = (req.headers.authorization ?? '').replace('Bearer ', '')
-    if (url.pathname.endsWith('/models')) {
-      return send(res, { object: 'list', data: ['qwen3-4b', 'qwen3-8b', 'qwen3-14b', 'qwen3-30b-a3b-fp8', 'qwen2.5-7b-instruct', 'qwen2.5-14b-instruct'].map((id) => ({ id, object: 'model' })) })
+    if (url.pathname.endsWith('/count')) return send(res, { completions })
+    if (url.pathname.endsWith('/fail-next')) {
+      failNext = true
+      return send(res, { ok: true })
     }
-    if (key === 'expired-key') return send(res, { error: { message: 'API key expired' } }, 401)
-    if (url.pathname.endsWith('/keys/me')) return send(res, { remaining_quota: 100, expires_at: Date.now() + 3600_000 })
-    if (url.pathname.endsWith('/chat/completions') && key === 'quota-key') return send(res, { error: { message: 'allowance exhausted' } }, 402)
     if (url.pathname.endsWith('/chat/completions') && req.method === 'POST') {
+      completions++
+      if (failNext) {
+        failNext = false
+        return send(res, { error: { message: 'miner broke' } }, 500)
+      }
       const body = JSON.parse(await readBody(req)) as { messages: Msg[] }
       const content = reply(body.messages)
       const tokens = Math.ceil(content.length / 4) + 120
@@ -121,4 +134,4 @@ createServer((req, res) => {
     return send(res, { error: 'not found' }, 404)
   })()
 }).listen(PORT)
-console.log(`Mock FLOP gateway on http://127.0.0.1:${PORT}/v1`)
+console.log(`Mock FLOP miner on http://127.0.0.1:${PORT}/v1`)

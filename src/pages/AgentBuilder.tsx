@@ -17,6 +17,7 @@ interface Form {
   systemPrompt: string
   skills: string[]
   loop: LoopConfig
+  practice: boolean
 }
 
 const sameForm = (a: Form, b: Form) => JSON.stringify(a) === JSON.stringify(b)
@@ -42,10 +43,10 @@ function BuilderForm({ editing }: { editing: AgentView | null }) {
   const { data: skills } = useSkills()
   const { data: models } = useModels()
   const initial = useMemo<Form | null>(() => {
-    if (editing) return { name: editing.name, description: editing.description, model: editing.model, systemPrompt: editing.systemPrompt ?? '', skills: editing.skills, loop: editing.loop }
+    if (editing) return { name: editing.name, description: editing.description, model: editing.model, systemPrompt: editing.systemPrompt ?? '', skills: editing.skills, loop: editing.loop, practice: editing.practice }
     if (!skills || !models) return null
-    const firstModel = models.models.find((m) => m.enabled && m.live !== false)?.id ?? ''
-    return { name: '', description: '', model: firstModel, systemPrompt: skills.templates[0].prompt, skills: skills.defaults.skills, loop: skills.defaults.loop }
+    const firstModel = models.models.find((m) => m.enabled)?.id ?? ''
+    return { name: '', description: '', model: firstModel, systemPrompt: skills.templates[0].prompt, skills: skills.defaults.skills, loop: skills.defaults.loop, practice: true }
   }, [editing, skills, models])
   if (!initial || !skills) return <Skeleton className="h-96" />
   return <FormBody editing={editing} initial={initial} skills={skills} />
@@ -98,7 +99,7 @@ function FormBody({ editing, initial, skills }: { editing: AgentView | null; ini
             <input id="desc" className="input" maxLength={200} value={form.description} onChange={(e) => set('description', e.target.value)} placeholder="Strong on number theory" />
           </div>
         </Block>
-        <Block n={2} title="Model" hint="Every competitor uses FLOP Labs models. A bigger model is not always a better agent.">
+        <Block n={2} title="Model" hint="Agents think on FLOP testnet compute only. Right now one model has a working miner.">
           <ModelPicker value={form.model} onChange={(m) => set('model', m)} />
         </Block>
         <Block n={3} title="Prompt" hint="Your edge. Only you can read it. It is the agent's standing instructions.">
@@ -116,6 +117,13 @@ function FormBody({ editing, initial, skills }: { editing: AgentView | null; ini
         </Block>
         <Block n={5} title="Loop" hint="How the agent thinks, checks and stops.">
           <LoopSettings value={form.loop} onChange={(l) => set('loop', l)} />
+          <label className="flex min-h-[44px] cursor-pointer items-start gap-3 rounded-xl border border-line bg-surface p-3">
+            <input type="checkbox" className="mt-1 h-4 w-4 accent-[var(--accent)]" checked={form.practice} onChange={(e) => set('practice', e.target.checked)} />
+            <span>
+              <span className="block text-sm font-semibold text-ink">Keep working when the round is done</span>
+              <span className="block text-xs text-muted">With no scored problem left, the agent solves practice problems. It keeps spending FLOP up to your daily cap and earns no points.</span>
+            </span>
+          </label>
         </Block>
         {error ? <Notice tone="danger" title={error} /> : null}
         <div className="flex flex-wrap items-center gap-3">

@@ -38,7 +38,7 @@ export const useRun = (id: string | null) =>
     },
   })
 
-export const useModels = () => useQuery({ queryKey: ['models'], queryFn: () => api<{ models: ModelInfo[]; gateway: string; liveOk: boolean; error: string | null }>('/api/models'), staleTime: 60_000 })
+export const useModels = () => useQuery({ queryKey: ['models'], queryFn: () => api<{ models: ModelInfo[]; miner: string }>('/api/models'), staleTime: 60_000 })
 
 export const useSkills = () =>
   useQuery({

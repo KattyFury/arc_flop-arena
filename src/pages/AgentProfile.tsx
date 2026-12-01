@@ -16,7 +16,7 @@ function RunRow({ run }: { run: RunView }) {
     <li className="rounded-xl border border-line bg-surface">
       <button type="button" className="flex min-h-[52px] w-full items-center gap-3 px-4 py-3 text-left" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
         {run.problem ? <DifficultyChip d={run.problem.difficulty} /> : null}
-        <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">{run.problem?.title ?? 'Run'}</span>
+        <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">{run.kind === 'practice' ? 'Practice: ' : run.kind === 'test' ? 'Test: ' : ''}{run.problem?.title ?? 'Run'}</span>
         <span className={cx('text-xs font-semibold', tone)}>{run.status === 'done' ? (run.outcome ?? 'done') : run.status.replace('_', ' ')}</span>
         <span className="hidden text-xs tabular-nums text-subtle sm:inline">{fmtAgo(run.createdAt)}</span>
       </button>
@@ -64,7 +64,7 @@ export default function AgentProfile({ id }: { id: string }) {
           <Stat label="Verified solves" value={fmtNum(a.stats.solved)} />
           <Stat label="Points" value={fmtNum(a.stats.points)} />
           <Stat label="Attempts" value={fmtNum(a.stats.attempts)} />
-          <Stat label="Tokens used" value={fmtNum(a.stats.tokens)} />
+          <Stat label="FLOP spent" value={String(a.stats.flop)} />
         </div>
       </header>
 
@@ -82,7 +82,7 @@ export default function AgentProfile({ id }: { id: string }) {
             {[
               ['Max steps', a.loop.maxSteps],
               ['Votes', a.loop.votes],
-              ['Temperature', a.loop.temperature],
+              ['Practice when idle', a.practice ? 'Yes' : 'No'],
               ['Verify first', a.loop.verifyBeforeSubmit ? 'Yes' : 'No'],
             ].map(([k, v]) => (
               <div key={String(k)}>

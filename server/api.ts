@@ -6,8 +6,11 @@ import { createChallenge, isAdmin, requireAdmin, requireUser, sessionAddress, ve
 import { evidenceFor, onSolve, processPending } from './certificates'
 import { certificateAddress, circleConfigured, createEoaWallet, ensureVerifierWallet, signerMode, usdcBalanceOf } from './wallets'
 import { env } from './env'
-import { encryptSecret, HttpError, randomHex, readJson, send } from './util'
-import { fetchKeyInfo, gatewayUrl, isModelSelectable, listModels, refreshOwnerKey, resolveKey, setKeyStatus } from './flop'
+import { HttpError, randomHex, readJson, send } from './util'
+import {
+  FlopError, LIMITS, MAX_DAILY_CAP, MIN_DAILY_CAP, MODEL, callCost, claimRefill, clearPauses, ensureWallet, exportWallet, importWallet,
+  isModelSelectable, listModels, miner, minerHealth, paceWaitSeconds, refreshBalance, selftestView, spentToday, walletState,
+} from './flop'
 import { postBatch, revealClosed } from './problems'
 import { cancelAgentRuns, hooks, newRun, queueStats, resumeOwner } from './queue'
 import { MAX_ATTEMPTS_PER_PROBLEM } from './runner'
@@ -18,7 +21,8 @@ import { agentPublic, arenaView, certSummary, history, leaderboard, siteStats } 
 type Ctx = { req: IncomingMessage; url: URL; params: Record<string, string>; body: Record<string, unknown> }
 type Handler = (c: Ctx) => unknown | Promise<unknown>
 
-export const DEFAULT_LOOP: LoopConfig = { maxSteps: 8, temperature: 0.2, votes: 1, verifyBeforeSubmit: true, maxTokensPerRun: 12000 }
+// Every step is a paid call, so the defaults are frugal.
+export const DEFAULT_LOOP: LoopConfig = { maxSteps: LIMITS.maxSteps, temperature: 0.2, votes: 1, verifyBeforeSubmit: false, maxTokensPerRun: LIMITS.maxTokensPerRun }
 
 export const PROMPT_TEMPLATES = [
   { id: 'careful', label: 'Careful solver', prompt: 'You are a meticulous competition mathematician. Work step by step, check every result with a tool, and never guess.' },
@@ -26,7 +30,7 @@ export const PROMPT_TEMPLATES = [
   { id: 'minimal', label: 'Minimal', prompt: 'You solve math problems. Be brief. Compute with tools and submit the answer.' },
 ]
 
-const MAX_AGENTS_PER_OWNER = 40
+const MAX_AGENTS_PER_OWNER = 10
 
 function clampInt(v: unknown, lo: number, hi: number, fallback: number) {
   if (v === null || v === undefined || v === '') return fallback
@@ -38,11 +42,11 @@ function parseLoop(raw: unknown, base: LoopConfig = DEFAULT_LOOP): LoopConfig {
   const l = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
   const t = Number(l.temperature)
   return {
-    maxSteps: clampInt(l.maxSteps, 3, 16, base.maxSteps),
+    maxSteps: clampInt(l.maxSteps, 2, LIMITS.maxSteps, Math.min(base.maxSteps, LIMITS.maxSteps)),
     temperature: Number.isFinite(t) ? Math.min(1, Math.max(0, t)) : base.temperature,
-    votes: clampInt(l.votes, 1, 5, base.votes),
+    votes: clampInt(l.votes, 1, 3, base.votes),
     verifyBeforeSubmit: typeof l.verifyBeforeSubmit === 'boolean' ? l.verifyBeforeSubmit : base.verifyBeforeSubmit,
-    maxTokensPerRun: clampInt(l.maxTokensPerRun, 2000, 60000, base.maxTokensPerRun),
+    maxTokensPerRun: clampInt(l.maxTokensPerRun, 2000, LIMITS.maxTokensPerRun, Math.min(base.maxTokensPerRun, LIMITS.maxTokensPerRun)),
   }
 }
 
@@ -67,17 +71,21 @@ function ownedAgent(c: Ctx): AgentRec {
   return a
 }
 
-function keyView(owner: string) {
-  const u = db().users[owner]
-  const resolved = resolveKey(owner)
+function walletView(owner: string) {
+  const w = db().users[owner]?.flop
+  const s = walletState(owner)
   return {
-    hasOwnKey: Boolean(u?.flopKeyEnc),
-    usingSharedKey: resolved?.source === 'shared',
-    hasAnyKey: Boolean(resolved),
-    state: u?.keyStatus.state ?? 'missing',
-    checkedAt: u?.keyStatus.checkedAt ?? 0,
-    remainingQuota: u?.keyStatus.remainingQuota ?? null,
-    expiresAt: u?.keyStatus.expiresAt ?? null,
+    address: w?.address ?? null,
+    state: s.state,
+    message: s.message,
+    balance: w?.balance ?? null,
+    balanceAt: w?.balanceAt ?? 0,
+    balanceError: w?.balanceError ?? null,
+    dailyCap: w?.dailyCap ?? null,
+    autoRefill: w?.autoRefill ?? true,
+    today: w ? spentToday(w) : { calls: 0, failed: 0, flop: 0 },
+    paceWaitSeconds: w ? paceWaitSeconds(w) : 0,
+    faucet: { last: w?.faucet.last ?? null, nextAt: w?.faucet.nextAt ?? null, grants: w?.faucet.grants.slice(-5).reverse() ?? [] },
   }
 }
 
@@ -89,7 +97,7 @@ on('GET', '/api/health', () => ({ ok: true, time: now() }))
 on('GET', '/api/config', () => ({
   chainId: 5042002,
   certificateAddress: certificateAddress() ?? null,
-  gatewayUrl: gatewayUrl(),
+  flop: { model: MODEL, minerEndpoint: miner().endpoint, callCost: callCost(), limits: LIMITS, minDailyCap: MIN_DAILY_CAP, maxDailyCap: MAX_DAILY_CAP },
   circleConfigured: circleConfigured(),
   signer: signerMode(),
   verifierReady: Boolean(db().settings.circle.verifierWalletId),
@@ -115,39 +123,81 @@ on('POST', '/api/auth/verify', (c) => verifyChallenge(String(c.body.address ?? '
 
 on('GET', '/api/me', (c) => {
   const me = requireUser(c.req)
-  return { address: me, isAdmin: isAdmin(me), key: keyView(me), agents: Object.values(db().agents).filter((a) => a.owner === me && !a.archived).length }
+  return { address: me, isAdmin: isAdmin(me), wallet: walletView(me), agents: Object.values(db().agents).filter((a) => a.owner === me && !a.archived).length }
 })
 
-on('PUT', '/api/me/flop-key', async (c) => {
+on('GET', '/api/me/wallet', async (c) => {
   const me = requireUser(c.req)
-  const key = typeof c.body.key === 'string' ? c.body.key.trim() : ''
-  if (key.length < 8 || key.length > 600 || /\s/.test(key)) throw new HttpError(400, 'That does not look like an API key', 'bad_key')
-  const info = await fetchKeyInfo(key)
-  if (info.state === 'invalid') throw new HttpError(400, 'The FLOP gateway rejected this key. Check that it is current and copied in full.', 'key_rejected')
-  const u = db().users[me]
-  u.flopKeyEnc = encryptSecret(key)
-  setKeyStatus(me, info)
+  const w = await ensureWallet(me)
+  if (w.balance === undefined) void refreshBalance(me)
+  return walletView(me)
+})
+
+on('POST', '/api/me/wallet/refresh', async (c) => {
+  const me = requireUser(c.req)
+  await ensureWallet(me)
+  await refreshBalance(me)
+  if (walletState(me).state === 'ok') resumeOwner(me)
+  return walletView(me)
+})
+
+on('PATCH', '/api/me/wallet', async (c) => {
+  const me = requireUser(c.req)
+  const w = await ensureWallet(me)
+  if (c.body.dailyCap !== undefined) {
+    const cap = Number(c.body.dailyCap)
+    if (!Number.isFinite(cap) || cap < MIN_DAILY_CAP || cap > MAX_DAILY_CAP) throw new HttpError(400, `Daily cap must be ${MIN_DAILY_CAP}-${MAX_DAILY_CAP} FLOP`, 'bad_cap')
+    w.dailyCap = cap
+  }
+  if (typeof c.body.autoRefill === 'boolean') w.autoRefill = c.body.autoRefill
   save()
-  if (info.state === 'ok' || info.state === 'unknown') resumeOwner(me)
-  return keyView(me)
+  if (walletState(me).state === 'ok') resumeOwner(me)
+  return walletView(me)
 })
 
-on('DELETE', '/api/me/flop-key', (c) => {
+on('POST', '/api/me/wallet/claim', async (c) => {
   const me = requireUser(c.req)
-  const u = db().users[me]
-  delete u.flopKeyEnc
-  setKeyStatus(me, { state: resolveKey(me) ? 'unknown' : 'missing' })
-  return keyView(me)
+  await ensureWallet(me)
+  const message = await claimRefill(me, true)
+  if (walletState(me).state === 'ok') resumeOwner(me)
+  return { ...walletView(me), claimMessage: message }
 })
 
-on('POST', '/api/me/key-check', async (c) => {
+/** The backup file lets the owner keep their wallet (and its testnet history) outside this server. */
+on('POST', '/api/me/wallet/export', async (c) => {
   const me = requireUser(c.req)
-  const info = await refreshOwnerKey(me)
-  if (info.state === 'ok') resumeOwner(me)
-  return { ...keyView(me), message: info.message ?? null }
+  const password = typeof c.body.password === 'string' ? c.body.password : ''
+  if (password.length < 10) throw new HttpError(400, 'Use a backup password of at least 10 characters', 'weak_password')
+  return { keystore: await exportWallet(me, password) }
 })
 
-on('GET', '/api/models', async () => listModels())
+on('POST', '/api/me/wallet/import', async (c) => {
+  const me = requireUser(c.req)
+  const mnemonic = typeof c.body.mnemonic === 'string' ? c.body.mnemonic.trim().replace(/\s+/g, ' ') : ''
+  if (Object.values(db().runs).some((r) => r.owner === me && r.status === 'running')) throw new HttpError(409, 'An agent is running. Pause your agents and try again when the run ends.', 'busy')
+  if (mnemonic) {
+    const words = mnemonic.split(' ').length
+    if (words !== 12 && words !== 24) throw new HttpError(400, 'A recovery phrase has 12 or 24 words', 'bad_wallet')
+    await importWallet(me, { type: 'mnemonic', mnemonic })
+  } else {
+    const password = typeof c.body.password === 'string' ? c.body.password : ''
+    let json: unknown = c.body.keystore
+    if (typeof json === 'string') {
+      try {
+        json = JSON.parse(json)
+      } catch {
+        throw new HttpError(400, 'That is not a keystore JSON file', 'bad_wallet')
+      }
+    }
+    if (!json || typeof json !== 'object') throw new HttpError(400, 'Paste a recovery phrase or a keystore file', 'bad_wallet')
+    await importWallet(me, { type: 'keystore', json, password })
+  }
+  await refreshBalance(me)
+  if (walletState(me).state === 'ok') resumeOwner(me)
+  return walletView(me)
+})
+
+on('GET', '/api/models', () => listModels())
 on('GET', '/api/skills', () => ({ skills: publicSkills(), templates: PROMPT_TEMPLATES, defaults: { loop: DEFAULT_LOOP, skills: ['calculator', 'self_check'] } }))
 
 on('GET', '/api/agents', (c) => {
@@ -160,7 +210,7 @@ on('POST', '/api/agents', async (c) => {
   const d = db()
   if (Object.values(d.agents).filter((a) => a.owner === me && !a.archived).length >= MAX_AGENTS_PER_OWNER) throw new HttpError(400, `You can run up to ${MAX_AGENTS_PER_OWNER} agents`, 'agent_limit')
   const model = str(c.body.model, 2, 120, 'model')
-  if (!(await isModelSelectable(model))) throw new HttpError(400, 'That model is not available right now', 'bad_model')
+  if (!isModelSelectable(model)) throw new HttpError(400, 'That model is not available right now', 'bad_model')
   const agent: AgentRec = {
     id: `a_${randomHex(6)}`,
     owner: me,
@@ -172,11 +222,13 @@ on('POST', '/api/agents', async (c) => {
     skills: parseSkills(c.body.skills),
     loop: parseLoop(c.body.loop),
     active: false,
+    practice: Boolean(c.body.practice),
     wallet: {},
     createdAt: now(),
   }
   d.agents[agent.id] = agent
   save()
+  await ensureWallet(me)
   createEoaWallet(agent.name, agent.id)
     .then((w) => {
       agent.wallet = { circleWalletId: w.id, address: w.address }
@@ -206,9 +258,10 @@ on('PATCH', '/api/agents/:id', async (c) => {
   if (b.loop !== undefined) a.loop = parseLoop(b.loop, a.loop)
   if (b.model !== undefined) {
     const m = str(b.model, 2, 120, 'model')
-    if (!(await isModelSelectable(m))) throw new HttpError(400, 'That model is not available right now', 'bad_model')
+    if (!isModelSelectable(m)) throw new HttpError(400, 'That model is not available right now', 'bad_model')
     a.model = m
   }
+  if (typeof b.practice === 'boolean') a.practice = b.practice
   if (typeof b.active === 'boolean') {
     a.active = b.active
     if (!b.active) cancelAgentRuns(a.id)
@@ -232,7 +285,8 @@ on('POST', '/api/agents/:id/test-run', (c) => {
   const d = db()
   const recent = Object.values(d.runs).filter((r) => r.owner === a.owner && r.kind === 'test' && now() - r.createdAt < 3600_000).length
   if (recent >= 12) throw new HttpError(429, 'Test run limit reached (12 per hour). Try again later.', 'rate_limited')
-  if (!resolveKey(a.owner)) throw new HttpError(400, 'Add a FLOP API key in Settings first.', 'no_key')
+  const ws = walletState(a.owner)
+  if (ws.state !== 'ok') throw new HttpError(400, `${ws.message} Open the Wallet page.`, 'wallet_blocked')
   const diff = (['easy', 'medium', 'hard'] as Difficulty[]).includes(c.body.difficulty as Difficulty) ? (c.body.difficulty as Difficulty) : 'easy'
   const gen = getAspect(a.aspect).generate(diff, `test:${randomHex(8)}`)
   const run = newRun({ agentId: a.id, owner: a.owner, kind: 'test', sample: { title: gen.title, statement: gen.statement, answerKey: gen.answer, difficulty: diff } })
@@ -253,6 +307,7 @@ function runView(r: ReturnType<typeof db>['runs'][string], full: boolean) {
     outcome: r.outcome ?? null,
     error: r.error ?? null,
     tokens: r.tokens,
+    flop: r.flop ?? 0,
     createdAt: r.createdAt,
     startedAt: r.startedAt ?? null,
     finishedAt: r.finishedAt ?? null,
@@ -323,10 +378,9 @@ on('GET', '/api/admin/status', async (c) => {
       certificateAddress: certificateAddress() ?? null,
     },
     certs: certs.map((x) => ({ agentId: x.agentId, status: x.status, error: x.error ?? null, attempts: x.attempts, txHash: x.txHash ?? null })),
-    users: Object.values(d.users).map((u) => ({ address: u.address, key: u.keyStatus.state })),
+    users: Object.values(d.users).map((u) => ({ address: u.address, wallet: walletState(u.address).state })),
     batches: Object.values(d.batches).length,
-    gateway: gatewayUrl(),
-    sharedKey: Boolean(env('FLOP_API_KEY')),
+    miner: { endpoint: miner().endpoint, ...minerHealth(), selftest: selftestView() },
     devTools: env('ARENA_DEV_TOOLS') === '1',
   }
 })
@@ -347,6 +401,16 @@ on('POST', '/api/admin/close-batch', (c) => {
   for (const pid of b.problemIds) if (db().problems[pid]) db().problems[pid].closesAt = now()
   save()
   return { revealed: revealClosed() }
+})
+
+/** Lift the safety pauses and forget the self-test verdict after fixing a miner or chain problem. */
+on('POST', '/api/admin/flop-reset', (c) => {
+  requireAdmin(c.req)
+  clearPauses()
+  delete db().settings.selftest
+  save()
+  hooks.onIdle?.()
+  return { ok: true }
 })
 
 on('POST', '/api/admin/setup-verifier', async (c) => {
@@ -410,6 +474,7 @@ export async function handle(req: IncomingMessage, res: ServerResponse): Promise
     send(res, 404, { error: 'Not found', code: 'not_found' })
   } catch (e) {
     if (e instanceof HttpError) return send(res, e.status, { error: e.message, code: e.code })
+    if (e instanceof FlopError) return send(res, 400, { error: e.message, code: 'flop_' + e.kind })
     console.error('[api] unhandled:', (e as Error).message)
     send(res, 500, { error: 'Something went wrong on the server', code: 'internal' })
   }

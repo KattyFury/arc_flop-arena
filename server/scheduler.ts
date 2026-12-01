@@ -1,24 +1,24 @@
 /**
  * Background loop: daily batches, round closing and reveal, agent autoplay,
- * key health, wallet repair and certificate writes. Runs every 20 seconds.
+ * FLOP wallet health and refills, and certificate writes. Runs every 20 seconds.
  */
 import { processPending } from './certificates'
 import { createEoaWallet, ensureVerifierWallet, signerMode } from './wallets'
-import { env } from './env'
-import { refreshOwnerKey } from './flop'
+import { getAspect } from './aspects/math'
+import type { Difficulty } from './aspects/types'
+import { claimRefill, ensureWallet, paceWaitSeconds, refreshBalance, walletState } from './flop'
 import { isOpen, postBatch, revealClosed } from './problems'
 import { dropClosedWork, hooks, newRun, pump, recoverRuns, resumeOwner } from './queue'
 import { MAX_ATTEMPTS_PER_PROBLEM } from './runner'
-import { db, now, save } from './store'
-import { singleton } from './util'
+import { db, deleteTrace, now, save } from './store'
+import { randomHex, singleton } from './util'
 
 const COOLDOWN_MS = 10 * 60_000
 const MAX_INFRA_FAILURES = 3
-const AGENT_INFLIGHT = 2
-const OWNER_BACKLOG = 60
-const KEY_REFRESH_MS = 10 * 60_000
+const BALANCE_REFRESH_MS = 5 * 60_000
+const KEEP_UNSCORED_RUNS = 100
 
-const state = singleton('scheduler', () => ({ timer: null as ReturnType<typeof setInterval> | null, recovered: false, ticking: false, lastKeyCheck: new Map<string, number>() }))
+const state = singleton('scheduler', () => ({ timer: null as ReturnType<typeof setInterval> | null, recovered: false, ticking: false, refilling: false, checking: false }))
 
 function ensureDailyBatch() {
   const d = db()
@@ -28,12 +28,12 @@ function ensureDailyBatch() {
   else if (!Object.keys(d.batches).length) postBatch()
 }
 
+/** Gives each paying wallet at most one pending run, so the daily budget is paced run by run. */
 function autoplay() {
   const d = db()
   const openProblems = Object.values(d.problems)
     .filter(isOpen)
     .sort((a, b) => a.points - b.points || a.index - b.index)
-  if (!openProblems.length) return
 
   const solved = new Set<string>()
   const attempts = new Map<string, number>()
@@ -42,40 +42,63 @@ function autoplay() {
     attempts.set(k, (attempts.get(k) ?? 0) + 1)
     if (s.correct) solved.add(k)
   }
-  const inflight = new Map<string, number>()
-  const ownerBacklog = new Map<string, number>()
-  const touched = new Set<string>()
+  const busyOwners = new Set<string>()
+  const lastStart = new Map<string, number>()
   const lastEnd = new Map<string, number>()
   const infraFails = new Map<string, number>()
   for (const r of Object.values(d.runs)) {
-    if (r.kind !== 'arena' || !r.problemId) continue
+    if (r.status === 'queued' || r.status === 'running' || r.status === 'paused_key') busyOwners.add(r.owner)
+    lastStart.set(r.agentId, Math.max(lastStart.get(r.agentId) ?? 0, r.createdAt))
+    if (r.kind !== 'arena' || !r.problemId || !r.finishedAt) continue
     const k = `${r.agentId}|${r.problemId}`
-    if (r.status === 'queued' || r.status === 'running' || r.status === 'paused_key') {
-      touched.add(k)
-      inflight.set(r.agentId, (inflight.get(r.agentId) ?? 0) + 1)
-      ownerBacklog.set(r.owner, (ownerBacklog.get(r.owner) ?? 0) + 1)
-    } else {
-      lastEnd.set(k, Math.max(lastEnd.get(k) ?? 0, r.finishedAt ?? 0))
-      if (r.outcome === 'error') infraFails.set(k, (infraFails.get(k) ?? 0) + 1)
-    }
+    lastEnd.set(k, Math.max(lastEnd.get(k) ?? 0, r.finishedAt))
+    if (r.outcome === 'error') infraFails.set(k, (infraFails.get(k) ?? 0) + 1)
   }
 
-  for (const a of Object.values(d.agents)) {
-    if (!a.active || a.archived) continue
-    const ks = d.users[a.owner]?.keyStatus.state
-    if (ks === 'expired' || ks === 'exhausted' || ks === 'invalid') continue
-    if (ks === 'missing' && !env('FLOP_API_KEY')) continue
-    for (const p of openProblems) {
-      if ((inflight.get(a.id) ?? 0) >= AGENT_INFLIGHT) break
-      if ((ownerBacklog.get(a.owner) ?? 0) >= OWNER_BACKLOG) break
+  // The agent that has waited longest goes first, so one owner's agents take turns.
+  const agents = Object.values(d.agents)
+    .filter((a) => a.active && !a.archived)
+    .sort((a, b) => (lastStart.get(a.id) ?? 0) - (lastStart.get(b.id) ?? 0))
+
+  for (const a of agents) {
+    if (busyOwners.has(a.owner)) continue
+    const wallet = d.users[a.owner]?.flop
+    if (!wallet || walletState(a.owner).state !== 'ok' || paceWaitSeconds(wallet) > 0) continue
+    const next = openProblems.find((p) => {
       const k = `${a.id}|${p.id}`
-      if (solved.has(k) || touched.has(k)) continue
-      if ((attempts.get(k) ?? 0) >= MAX_ATTEMPTS_PER_PROBLEM) continue
-      if ((infraFails.get(k) ?? 0) >= MAX_INFRA_FAILURES) continue
-      if (now() - (lastEnd.get(k) ?? 0) < COOLDOWN_MS && lastEnd.has(k)) continue
-      newRun({ agentId: a.id, owner: a.owner, kind: 'arena', problemId: p.id })
-      inflight.set(a.id, (inflight.get(a.id) ?? 0) + 1)
-      ownerBacklog.set(a.owner, (ownerBacklog.get(a.owner) ?? 0) + 1)
+      if (solved.has(k)) return false
+      if ((attempts.get(k) ?? 0) >= MAX_ATTEMPTS_PER_PROBLEM) return false
+      if ((infraFails.get(k) ?? 0) >= MAX_INFRA_FAILURES) return false
+      return !lastEnd.has(k) || now() - lastEnd.get(k)! >= COOLDOWN_MS
+    })
+    if (next) newRun({ agentId: a.id, owner: a.owner, kind: 'arena', problemId: next.id })
+    else if (a.practice) newPracticeRun(a.id, a.owner, a.aspect)
+    else continue
+    busyOwners.add(a.owner)
+  }
+}
+
+function newPracticeRun(agentId: string, owner: string, aspect: string) {
+  const levels: Difficulty[] = ['easy', 'medium', 'hard']
+  const difficulty = levels[Math.floor(Math.random() * levels.length)]
+  const g = getAspect(aspect).generate(difficulty, `practice:${randomHex(8)}`)
+  newRun({ agentId, owner, kind: 'practice', sample: { title: g.title, statement: g.statement, answerKey: g.answer, difficulty } })
+}
+
+/** Agents run forever, so unscored runs must not pile up. Scored runs are kept. */
+function pruneRuns() {
+  const d = db()
+  const seen = new Map<string, number>()
+  const done = Object.values(d.runs)
+    .filter((r) => r.kind !== 'arena' && r.finishedAt)
+    .sort((a, b) => b.createdAt - a.createdAt)
+  for (const r of done) {
+    const n = (seen.get(r.agentId) ?? 0) + 1
+    seen.set(r.agentId, n)
+    if (n > KEEP_UNSCORED_RUNS) {
+      deleteTrace(r.id)
+      delete d.runs[r.id]
+      save()
     }
   }
 }
@@ -95,16 +118,41 @@ async function repairWallets() {
   }
 }
 
-async function checkKeys() {
+/** Owners with a running agent or parked work. */
+function payingOwners(): string[] {
   const d = db()
-  const owners = new Set(Object.values(d.agents).filter((a) => a.active && !a.archived).map((a) => a.owner))
-  for (const o of owners) {
-    if (now() - (state.lastKeyCheck.get(o) ?? 0) < KEY_REFRESH_MS) continue
-    state.lastKeyCheck.set(o, now())
-    const before = d.users[o]?.keyStatus.state
-    const info = await refreshOwnerKey(o)
-    if (info.state === 'ok' && (before === 'expired' || before === 'exhausted')) resumeOwner(o)
+  const out = new Set(Object.values(d.agents).filter((a) => a.active && !a.archived).map((a) => a.owner))
+  for (const r of Object.values(d.runs)) if (r.status === 'paused_key') out.add(r.owner)
+  return [...out]
+}
+
+/** Notices top-ups and resumes parked work. Runs in the background: the chain RPC is slow. */
+async function checkWallets() {
+  for (const o of payingOwners()) {
+    const w = await ensureWallet(o)
+    if (now() - (w.balanceAt ?? 0) >= BALANCE_REFRESH_MS) await refreshBalance(o)
+    if (walletState(o).state === 'ok' && Object.values(db().runs).some((r) => r.owner === o && r.status === 'paused_key')) resumeOwner(o)
   }
+}
+
+/** One faucet claim at a time, poorest wallet first. The faucet enforces its own per-wallet and per-IP limits. */
+async function refill() {
+  const d = db()
+  const next = payingOwners()
+    .map((o) => ({ o, w: d.users[o]?.flop }))
+    .filter(({ w }) => w && w.autoRefill && w.balance !== undefined && w.balance < w.dailyCap && now() >= (w.faucet.nextAt ?? 0))
+    .sort((a, b) => a.w!.balance! - b.w!.balance!)[0]
+  if (next) await claimRefill(next.o)
+}
+
+function background(flag: 'checking' | 'refilling', job: () => Promise<void>) {
+  if (state[flag]) return
+  state[flag] = true
+  void job()
+    .catch((e: Error) => console.error(`[scheduler] ${flag} failed:`, e.message))
+    .finally(() => {
+      state[flag] = false
+    })
 }
 
 export async function tick() {
@@ -118,7 +166,9 @@ export async function tick() {
     pump()
     await processPending()
     await repairWallets()
-    await checkKeys()
+    background('checking', checkWallets)
+    background('refilling', refill)
+    pruneRuns()
   } catch (e) {
     console.error('[scheduler] tick failed:', (e as Error).message)
   } finally {

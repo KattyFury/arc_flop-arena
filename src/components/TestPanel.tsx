@@ -35,7 +35,7 @@ export function TestPanel({ agentId, dirty }: { agentId: string | null; dirty: b
         <FlaskConical className="h-5 w-5 text-accent" aria-hidden />
         <h2 className="display text-lg font-semibold text-ink">Test run</h2>
       </div>
-      <p className="text-pretty text-sm text-muted">Runs your saved agent on a fresh sample problem you can watch step by step. Test runs are not scored.</p>
+      <p className="text-pretty text-sm text-muted">Runs your saved agent on a fresh sample problem you can watch step by step. Test runs are not scored, but each step is paid with your FLOP and can take a few minutes.</p>
       <div className="flex flex-wrap items-center gap-2">
         <select className="input !w-auto" aria-label="Difficulty" value={difficulty} onChange={(e) => setDifficulty(e.target.value as Difficulty)}>
           <option value="easy">Easy</option>

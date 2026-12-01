@@ -1,0 +1,33 @@
+# Flop Arena: app + agents in one container. Data (encrypted wallets, runs) lives in the arena-data volume.
+#   docker compose up -d --build              → http://127.0.0.1:8787
+#   docker compose --profile tunnel up -d     → also publish through a Cloudflare Tunnel (set TUNNEL_TOKEN)
+# Settings go in a .env file next to this one (see README). Never commit it.
+name: flop-arena
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${ARENA_PORT:-8787}:8787"
+    environment:
+      APP_SECRET: ${APP_SECRET:-}
+      ADMIN_ADDRESSES: ${ADMIN_ADDRESSES:-}
+      TRUST_PROXY: ${TRUST_PROXY:-}
+      FLOP_MINER: ${FLOP_MINER:-}
+      FLOP_MINER_ENDPOINT: ${FLOP_MINER_ENDPOINT:-}
+      FLOP_MINER_CONCURRENCY: ${FLOP_MINER_CONCURRENCY:-}
+    volumes:
+      - arena-data:/app/.data
+    mem_limit: 1g
+    logging:
+      options: { max-size: "10m", max-file: "3" }
+  tunnel:
+    profiles: [tunnel]
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+    depends_on: [app]
+volumes:
+  arena-data:

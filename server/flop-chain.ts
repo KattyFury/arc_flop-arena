@@ -1,0 +1,157 @@
+/**
+ * Everything that touches FLOP testnet: keys, balance, one paid miner session, faucet claim.
+ * No app state here. With FLOP_MOCK_URL set (tests only) the chain is simulated in memory
+ * and replies come from the local mock gateway.
+ */
+import { env } from './env'
+import { singleton } from './util'
+
+export const RPC = () => env('FLOP_RPC') || 'wss://testnet.flop.network'
+export const GENESIS = '0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800'
+
+/** What is needed to rebuild a keypair. Stored encrypted. */
+export type FlopSecret = { type: 'mnemonic'; mnemonic: string } | { type: 'keystore'; json: unknown; password: string }
+
+export interface SessionRequest {
+  miner: string
+  endpoint: string
+  model: string
+  messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>
+  maxTokens: number
+  escrowFlop: number
+}
+export interface SessionReply {
+  content: string
+  promptTokens: number
+  completionTokens: number
+}
+export interface ClaimResult {
+  outcome: string
+  granted: boolean
+  amount: number | null
+  text: string
+  tx: string
+}
+
+const mockUrl = () => env('FLOP_MOCK_URL')?.replace(/\/+$/, '')
+export const isMock = () => Boolean(mockUrl())
+const mock = singleton('flopMock', () => ({ balances: new Map<string, number>(), claims: new Map<string, number>() }))
+const mockBalance = (a: string) => {
+  if (!mock.balances.has(a)) mock.balances.set(a, Number(env('FLOP_MOCK_BALANCE') ?? 0))
+  return mock.balances.get(a)!
+}
+
+async function keyring() {
+  const { Keyring } = await import('@polkadot/keyring')
+  const { cryptoWaitReady } = await import('@polkadot/util-crypto')
+  await cryptoWaitReady()
+  return new Keyring({ type: 'sr25519' })
+}
+
+export async function newSecret(): Promise<FlopSecret> {
+  const { mnemonicGenerate } = await import('@polkadot/util-crypto')
+  return { type: 'mnemonic', mnemonic: mnemonicGenerate(12) }
+}
+
+export async function pairOf(secret: FlopSecret) {
+  const ring = await keyring()
+  if (secret.type === 'mnemonic') return ring.addFromUri(secret.mnemonic, {}, 'sr25519')
+  const pair = ring.addFromJson(secret.json as Parameters<typeof ring.addFromJson>[0])
+  pair.decodePkcs8(secret.password)
+  return pair
+}
+
+/** A password-protected keystore file the owner can keep or import elsewhere. */
+export async function exportKeystore(secret: FlopSecret, password: string) {
+  return (await pairOf(secret)).toJson(password)
+}
+
+type Pair = Awaited<ReturnType<typeof pairOf>>
+
+const conns = singleton('flopConns', () => new Map<string, Promise<unknown>>())
+
+async function connect(pair: Pair) {
+  // The public RPC can take several seconds per request; the SDK's 10s default is too short.
+  process.env.FLOP_RPC_TIMEOUT_MS ||= '90000'
+  const sdk = await import('@flop-labs/sdk')
+  const open = () => sdk.FlopClient.createWithKeypair(RPC(), pair, { expectedGenesisHash: GENESIS })
+  let p = conns.get(pair.address) as ReturnType<typeof open> | undefined
+  const alive = p ? await p.then((c) => c.api.isConnected).catch(() => false) : false
+  if (!p || !alive) {
+    if (p) void p.then((c) => c.api.disconnect()).catch(() => {})
+    p = open()
+    conns.set(pair.address, p)
+    p.catch(() => conns.delete(pair.address))
+  }
+  return { sdk, client: await p }
+}
+
+const WEI_PER_MICRO = 10n ** 12n
+
+export async function balanceOf(secret: FlopSecret): Promise<number> {
+  const pair = await pairOf(secret)
+  if (isMock()) return mockBalance(pair.address)
+  const { client } = await connect(pair)
+  const account = (await client.api.query.system.account(pair.address)) as unknown as { data: { free: { toString(): string } } }
+  return Number(BigInt(account.data.free.toString()) / WEI_PER_MICRO) / 1e6
+}
+
+/** One chat turn paid through a direct session. The miner receives the whole escrow. Never retried here. */
+export async function runSession(secret: FlopSecret, req: SessionRequest): Promise<SessionReply> {
+  const pair = await pairOf(secret)
+  if (isMock()) {
+    const r = await fetch(`${mockUrl()}/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer mock-key' },
+      body: JSON.stringify({ model: req.model, messages: req.messages, max_tokens: req.maxTokens }),
+    })
+    if (!r.ok) throw new Error(`Mock miner answered ${r.status}`)
+    const j = (await r.json()) as { choices: Array<{ message: { content: string } }>; usage?: { prompt_tokens?: number; completion_tokens?: number } }
+    mock.balances.set(pair.address, mockBalance(pair.address) - req.escrowFlop - 0.0085)
+    return { content: j.choices[0].message.content, promptTokens: j.usage?.prompt_tokens ?? 0, completionTokens: j.usage?.completion_tokens ?? 0 }
+  }
+  const { sdk, client } = await connect(pair)
+  const res = await sdk.runDirectSession({
+    api: client.api,
+    signer: client.signer,
+    miner: req.miner,
+    endpoint: req.endpoint,
+    model: req.model,
+    messages: req.messages,
+    maxTokens: req.maxTokens,
+    maxFlop: BigInt(Math.round(req.escrowFlop * 1e6)) * WEI_PER_MICRO,
+    via: 'auto',
+  })
+  const receipt = (res.receipts?.[0] ?? {}) as unknown as { promptTokens?: unknown; completionTokens?: unknown }
+  return { content: res.reply, promptTokens: Number(receipt.promptTokens ?? 0), completionTokens: Number(receipt.completionTokens ?? 0) }
+}
+
+/** One agent faucet claim. An unconfirmed claim must be repeated with the same nonce. */
+export async function claimFaucet(secret: FlopSecret, nonce: string): Promise<ClaimResult> {
+  const pair = await pairOf(secret)
+  if (isMock()) {
+    const n = mock.claims.get(pair.address) ?? 0
+    const cap = Number(env('FLOP_MOCK_FAUCET_CLAIMS') ?? 100)
+    if (n >= cap) return { outcome: 'refused', granted: false, amount: null, text: 'Mock faucet limit reached', tx: '' }
+    mock.claims.set(pair.address, n + 1)
+    mock.balances.set(pair.address, mockBalance(pair.address) + 10)
+    return { outcome: 'accepted', granted: true, amount: 10, text: 'accepted', tx: 'mock' }
+  }
+  const sdk = await import('@flop-labs/sdk')
+  const r = (await sdk.claimTestnetAgentFunds(pair.address, { nonce, timeout: 120_000, sign: (m: Uint8Array) => pair.sign(m) })) as unknown as {
+    outcome?: string
+    success?: boolean
+    amount?: unknown
+    error?: string
+    status?: string
+    txHash?: string
+  }
+  const granted = r.outcome === 'accepted' || r.success === true
+  return {
+    outcome: r.outcome ?? (granted ? 'accepted' : 'unknown'),
+    granted,
+    amount: r.amount === undefined || r.amount === null ? null : Number(r.amount),
+    text: String(r.error || r.status || r.outcome || '').slice(0, 240),
+    tx: r.txHash ?? '',
+  }
+}

@@ -43,7 +43,7 @@ export async function verifyChallenge(address: string, message: string, signatur
   const addr = lc(address)
   const firstUser = Object.keys(d.users).length === 0
   if (!d.users[addr]) {
-    d.users[addr] = { address: addr, createdAt: now(), keyStatus: { state: 'missing', checkedAt: now() } }
+    d.users[addr] = { address: addr, createdAt: now() }
   }
   // First account on a fresh deployment becomes the admin (can be changed with ADMIN_ADDRESSES).
   if (firstUser && d.settings.admins.length === 0) d.settings.admins.push(addr)

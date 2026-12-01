@@ -3,7 +3,7 @@
  * The model replies with one JSON action per turn; tools run on the server and
  * the loop ends when the model calls submit_answer (or runs out of steps/budget).
  */
-import { FlopError, chat, type ChatMsg } from './flop'
+import { FlopError, LIMITS, chat, type ChatMsg } from './flop'
 import { SKILL_MAP, toolsFor, type ToolCtx } from './skills'
 import { parseAnswer } from './aspects/math/rational'
 import type { AgentRec, TraceStep } from './store'
@@ -16,7 +16,8 @@ export interface LoopResult {
 
 interface Ctx {
   agent: AgentRec
-  apiKey: string
+  /** Whose FLOP wallet pays. */
+  owner: string
   problem: { title: string; statement: string }
   signal?: AbortSignal
   push: (s: Omit<TraceStep, 'i'>) => void
@@ -59,7 +60,7 @@ interface Action {
   input: Record<string, unknown>
 }
 
-function extractAction(text: string): Action | null {
+export function extractAction(text: string): Action | null {
   for (let i = text.indexOf('{'); i !== -1; i = text.indexOf('{', i + 1)) {
     let depth = 0
     let inStr = false
@@ -103,6 +104,7 @@ async function singleRun(ctx: Ctx, budget: { used: number; max: number }, voteId
   ]
   let pending: string | null = null
   let badTurns = 0
+  const failedCalls = new Set<string>()
 
   for (let step = 0; step < agent.loop.maxSteps; step++) {
     if (ctx.signal?.aborted) return { answer: pending, tokens: budget.used, stopped: 'cancelled' }
@@ -111,11 +113,7 @@ async function singleRun(ctx: Ctx, budget: { used: number; max: number }, voteId
       return { answer: pending, tokens: budget.used, stopped: 'budget' }
     }
     const t0 = Date.now()
-    const res = await chat(
-      ctx.apiKey,
-      { model: agent.model, messages, temperature: agent.loop.temperature, maxTokens: Math.min(1200, Math.max(256, budget.max - budget.used)) },
-      ctx.signal,
-    )
+    const res = await chat(ctx.owner, { messages, maxTokens: Math.min(LIMITS.maxOutputTokens, Math.max(256, budget.max - budget.used)) }, ctx.signal)
     budget.used += res.totalTokens
     const { visible, thinking } = stripThinking(res.content)
     const act = extractAction(visible)
@@ -126,6 +124,7 @@ async function singleRun(ctx: Ctx, budget: { used: number; max: number }, voteId
       action: act?.action,
       input: act?.input,
       tokens: res.totalTokens,
+      flop: res.flop,
       ms: Date.now() - t0,
       vote: voteIdx,
     })
@@ -162,16 +161,28 @@ async function singleRun(ctx: Ctx, budget: { used: number; max: number }, voteId
 
     const tool = tools.get(act.action)
     let obs: string
+    let failed = false
     if (!tool) {
+      failed = true
       obs = `Unknown tool "${act.action}". Available: ${[...tools.keys(), 'submit_answer'].join(', ')}.`
     } else {
       try {
         obs = clip(tool.run(act.input, toolCtx), 1200)
       } catch (e) {
+        failed = true
         obs = `Error: ${(e as Error).message}`
       }
     }
     ctx.push({ kind: 'tool', action: act.action, input: act.input, observation: obs, vote: voteIdx })
+    if (failed) {
+      // Each step costs money: the same broken call twice means the model is stuck.
+      const signature = `${act.action}|${JSON.stringify(act.input)}`
+      if (failedCalls.has(signature)) {
+        ctx.push({ kind: 'system', text: 'The same tool call failed twice. Stopping to save FLOP.', vote: voteIdx })
+        return { answer: pending, tokens: budget.used, stopped: 'max_steps' }
+      }
+      failedCalls.add(signature)
+    }
     messages.push({ role: 'user', content: `Observation: ${obs}` })
   }
   return { answer: pending, tokens: budget.used, stopped: 'max_steps' }
@@ -189,8 +200,8 @@ export async function runAgentLoop(ctx: Ctx): Promise<LoopResult> {
       results.push(r)
       if (r.stopped === 'cancelled') break
     } catch (e) {
-      // A key problem ends everything; other failures only end this vote when we already have answers.
-      if (e instanceof FlopError && !e.keyBlocked && results.some((r) => r.answer)) break
+      // A failed paid call ends this vote only when an earlier vote already produced an answer.
+      if (e instanceof FlopError && e.kind === 'call' && results.some((r) => r.answer)) break
       throw e
     }
   }

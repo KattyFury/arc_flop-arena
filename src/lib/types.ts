@@ -1,28 +1,31 @@
 export type Difficulty = 'easy' | 'medium' | 'hard'
-export type KeyState = 'missing' | 'ok' | 'expired' | 'exhausted' | 'invalid' | 'unknown'
+export type WalletState = 'missing' | 'ok' | 'low' | 'capped' | 'paused'
 
-export interface KeyView {
-  hasOwnKey: boolean
-  usingSharedKey: boolean
-  hasAnyKey: boolean
-  state: KeyState
-  checkedAt: number
-  remainingQuota: number | null
-  expiresAt: number | null
-  message?: string | null
+export interface WalletView {
+  address: string | null
+  state: WalletState
+  message: string
+  balance: number | null
+  balanceAt: number
+  balanceError: string | null
+  dailyCap: number | null
+  autoRefill: boolean
+  today: { calls: number; failed: number; flop: number }
+  paceWaitSeconds: number
+  faucet: { last: { at: number; outcome: string; text: string } | null; nextAt: number | null; grants: Array<{ at: number; amount: number | null; tx: string }> }
 }
 
 export interface Me {
   address: string
   isAdmin: boolean
-  key: KeyView
+  wallet: WalletView
   agents: number
 }
 
 export interface AppConfig {
   chainId: number
   certificateAddress: `0x${string}` | null
-  gatewayUrl: string
+  flop: { model: string; minerEndpoint: string; callCost: number; limits: { maxSteps: number; maxOutputTokens: number; maxTokensPerRun: number; callTimeoutMs: number; runTimeoutMs: number }; minDailyCap: number; maxDailyCap: number }
   circleConfigured: boolean
   signer: 'circle' | 'local'
   verifierReady: boolean
@@ -38,9 +41,6 @@ export interface AppConfig {
 export interface ModelInfo {
   id: string
   enabled: boolean
-  live: boolean | null
-  colA: number | null
-  colB: number | null
 }
 
 export interface SkillInfo {
@@ -78,11 +78,12 @@ export interface AgentView {
   skills: string[]
   loop: LoopConfig
   active: boolean
+  practice: boolean
   archived: boolean
   createdAt: number
   wallet: { address: string | null; pending: boolean; error: string | null }
   systemPrompt?: string
-  stats: { solved: number; points: number; attempts: number; runs: number; active: number; paused: number; tokens: number }
+  stats: { solved: number; points: number; attempts: number; runs: number; active: number; paused: number; tokens: number; flop: number }
   certificate: CertSummary
 }
 
@@ -155,7 +156,7 @@ export interface TraceStep {
 export interface RunView {
   id: string
   agentId: string
-  kind: 'test' | 'arena'
+  kind: 'test' | 'arena' | 'practice'
   status: 'queued' | 'running' | 'done' | 'failed' | 'paused_key' | 'cancelled'
   problem: { id: string | null; title: string; statement: string; difficulty: Difficulty } | null
   answer: string | null
@@ -163,6 +164,7 @@ export interface RunView {
   outcome: string | null
   error: string | null
   tokens: number
+  flop: number
   createdAt: number
   startedAt: number | null
   finishedAt: number | null

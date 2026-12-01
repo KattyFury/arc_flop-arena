@@ -69,6 +69,7 @@ export function agentPublic(a: AgentRec, opts: { owner: boolean }) {
     skills: a.skills,
     loop: a.loop,
     active: a.active,
+    practice: Boolean(a.practice),
     archived: Boolean(a.archived),
     createdAt: a.createdAt,
     wallet: { address: a.wallet.address ?? null, pending: !a.wallet.address && !a.wallet.error, error: opts.owner ? (a.wallet.error ?? null) : null },
@@ -82,6 +83,7 @@ export function agentPublic(a: AgentRec, opts: { owner: boolean }) {
       active: runs.filter((r) => r.status === 'queued' || r.status === 'running').length,
       paused: runs.filter((r) => r.status === 'paused_key').length,
       tokens: runs.reduce((n, r) => n + r.tokens, 0),
+      flop: Math.round(runs.reduce((n, r) => n + (r.flop ?? 0), 0) * 1000) / 1000,
     },
     certificate: certSummary(a.id),
   }

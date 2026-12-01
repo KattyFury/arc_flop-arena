@@ -17,8 +17,9 @@ const st = singleton('queue', () => ({
 /** The scheduler registers here so finished runs can immediately hand out more work. */
 export const hooks = singleton('queueHooks', () => ({ onIdle: null as null | (() => void) }))
 
-const maxGlobal = () => Math.max(1, Number(env('ARENA_CONCURRENCY')) || 8)
-const maxOwner = () => Math.max(1, Number(env('ARENA_OWNER_CONCURRENCY')) || 4)
+// One miner serves the whole instance, and one wallet can only run one paid session at a time.
+const maxGlobal = () => Math.max(1, Number(env('ARENA_CONCURRENCY')) || Number(env('FLOP_MINER_CONCURRENCY')) || 2)
+const maxOwner = () => 1
 
 export function newRun(init: Omit<RunRec, 'id' | 'status' | 'createdAt' | 'tokens' | 'trace'>): RunRec {
   const run: RunRec = { ...init, id: `r_${randomHex(8)}`, status: 'queued', createdAt: now(), tokens: 0, trace: [] }
@@ -40,7 +41,7 @@ export function pump(): void {
   }
   if (!byOwner.size) return
   const owners = [...byOwner.keys()]
-  for (const list of byOwner.values()) list.sort((a, b) => (a.kind === b.kind ? a.createdAt - b.createdAt : a.kind === 'test' ? -1 : 1))
+  for (const list of byOwner.values()) list.sort((a, b) => (a.kind === b.kind ? a.createdAt - b.createdAt : a.kind === 'test' ? -1 : b.kind === 'test' ? 1 : a.createdAt - b.createdAt))
   let progress = true
   while (st.active.size < maxGlobal() && progress) {
     progress = false
@@ -77,13 +78,13 @@ function start(run: RunRec) {
     })
 }
 
-/** An owner's key is unusable: park everything of theirs that has not started. */
+/** An owner's wallet cannot pay: park everything of theirs that has not started. */
 export function pauseOwner(owner: string): number {
   let n = 0
   for (const r of Object.values(db().runs)) {
     if (r.owner === owner && r.status === 'queued') {
       r.status = 'paused_key'
-      r.error = 'Waiting for a working FLOP key'
+      r.error = 'Waiting for FLOP'
       n++
     }
   }
@@ -91,7 +92,7 @@ export function pauseOwner(owner: string): number {
   return n
 }
 
-/** The owner supplied a working key: continue what is still worth running. */
+/** The owner's wallet can pay again: continue what is still worth running. */
 export function resumeOwner(owner: string): number {
   let n = 0
   for (const r of Object.values(db().runs)) {

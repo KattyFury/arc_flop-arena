@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "build": "vite build",
+    "start": "bun server/main.ts",
     "deploy:self": "bun run ./scripts/self-deploy.ts",
     "compass:deploy": "bun run ./scripts/compass-deploy.ts",
     "fetch:abi": "bun run ./scripts/fetch-abi.ts",
@@ -15,8 +17,7 @@
     "contracts:test": "forge test",
     "test:math": "bun run scripts/selftest.ts",
     "mock:gateway": "bun run scripts/mock-gateway.ts",
-    "test:e2e": "bun run scripts/e2e.ts",
-    "test:load": "bun run scripts/load.ts"
+    "test:e2e": "bun run scripts/e2e.ts"
   },
   "dependencies": {
     "@circle-fin/adapter-viem-v2": "^1.19.2",
@@ -26,7 +27,10 @@
     "@circle-fin/smart-contract-platform": "^10.8.1",
     "@circle-fin/user-controlled-wallets": "^10.8.1",
     "@circle-fin/w3s-pw-web-sdk": "^1.1.11",
+    "@flop-labs/sdk": "0.14.0",
     "@openzeppelin/contracts": "5.6.1",
+    "@polkadot/keyring": "14.0.3",
+    "@polkadot/util-crypto": "14.0.3",
     "@tanstack/react-query": "^5.62.7",
     "@web3icons/react": "^4.0.0",
     "clsx": "^2.1.1",
