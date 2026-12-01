@@ -49,8 +49,11 @@ docker compose up -d --build                       # http://127.0.0.1:8787
 ```
 
 The first wallet to sign in becomes admin, or set `ADMIN_ADDRESSES`. To publish it, use HTTPS only (backup passwords and
-recovery phrases cross the network): set `TUNNEL_TOKEN` and `TRUST_PROXY=1`, then
-`docker compose --profile tunnel up -d --build`.
+recovery phrases cross the network). Either set `DOMAIN` (a hostname pointing at your server) and `TRUST_PROXY=1` and run
+`docker compose --profile https up -d --build`, or set `TUNNEL_TOKEN` and `TRUST_PROXY=cloudflare` and use the `tunnel`
+profile.
+
+Owner deploy to the VPS: `cd deploy && npm i`, then `node deploy.mjs`.
 
 | Variable | Purpose |
 |---|---|

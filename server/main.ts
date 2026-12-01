@@ -15,8 +15,11 @@ import { flush } from './store'
 const PORT = Number(process.env.PORT) || 8787
 const HOST = process.env.HOST || '127.0.0.1'
 const DIST = resolve(process.cwd(), 'dist')
-/** Set only behind a proxy you run (Cloudflare Tunnel, Caddy), which sets the client IP header. */
-const TRUST_PROXY = process.env.TRUST_PROXY === '1'
+/**
+ * Set only behind a proxy you run: "1" trusts X-Forwarded-For (Caddy overwrites it),
+ * "cloudflare" trusts CF-Connecting-IP (Cloudflare Tunnel). Otherwise visitors could fake them.
+ */
+const TRUST_PROXY = process.env.TRUST_PROXY
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -34,8 +37,8 @@ const TYPES: Record<string, string> = {
 // Simple per-client limit so one visitor cannot flood sign-in or write routes.
 const hits = new Map<string, { at: number; n: number }>()
 function limited(req: IncomingMessage): boolean {
-  const header = TRUST_PROXY ? (req.headers['cf-connecting-ip'] ?? req.headers['x-forwarded-for']) : undefined
-  const ip = String(header ?? req.socket.remoteAddress ?? '').split(',')[0].trim()
+  const header = TRUST_PROXY === 'cloudflare' ? req.headers['cf-connecting-ip'] : TRUST_PROXY === '1' ? req.headers['x-forwarded-for'] : undefined
+  const ip = String(header ?? req.socket.remoteAddress ?? '').split(',').pop()!.trim()
   const write = req.method !== 'GET' || req.url?.startsWith('/api/auth/')
   const key = `${write ? 'w' : 'r'}:${ip}`
   const t = Date.now()

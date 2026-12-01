@@ -1,6 +1,7 @@
 # Flop Arena: app + agents in one container. Data (encrypted wallets, runs) lives in the arena-data volume.
 #   docker compose up -d --build              → http://127.0.0.1:8787
-#   docker compose --profile tunnel up -d     → also publish through a Cloudflare Tunnel (set TUNNEL_TOKEN)
+#   docker compose --profile https up -d      → HTTPS on your hostname (set DOMAIN and TRUST_PROXY=1; uses ports 80/443)
+#   docker compose --profile tunnel up -d     → or a Cloudflare Tunnel (set TUNNEL_TOKEN and TRUST_PROXY=cloudflare)
 # Settings go in a .env file next to this one (see README). Never commit it.
 name: flop-arena
 services:
@@ -21,6 +22,19 @@ services:
     mem_limit: 1g
     logging:
       options: { max-size: "10m", max-file: "3" }
+  caddy:
+    profiles: [https]
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    depends_on: [app]
+    logging:
+      options: { max-size: "10m", max-file: "3" }
   tunnel:
     profiles: [tunnel]
     image: cloudflare/cloudflared:latest
@@ -31,3 +45,4 @@ services:
     depends_on: [app]
 volumes:
   arena-data:
+  caddy-data:
