@@ -6,7 +6,7 @@
  *
  * Run:  node --experimental-strip-types scripts/mock-gateway.ts (or bun run scripts/mock-gateway.ts)            (listens on :9999)
  * Point the app at it:  FLOP_MOCK_URL=http://127.0.0.1:9999/v1  (also simulates the chain and faucet)
- * POST /fail-next makes the next completion fail; GET /count tells how many were requested.
+ * GET /fail-next makes the next completion fail (add ?unpaid=1 to simulate a refunded one); GET /count tells how many were requested.
  */
 const PORT = Number(process.env.MOCK_PORT) || 9999
 
@@ -86,7 +86,7 @@ function selftestReply(messages: Msg[]): string {
   return JSON.stringify({ thought: 'submit', action: 'submit_answer', input: { answer: last.includes('answer is 7') ? '7' : '42' } })
 }
 
-let failNext = false
+let failNext: false | 'paid' | 'unpaid' = false
 let completions = 0
 
 function reply(messages: Msg[]): string {
@@ -117,14 +117,15 @@ createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost')
     if (url.pathname.endsWith('/count')) return send(res, { completions })
     if (url.pathname.endsWith('/fail-next')) {
-      failNext = true
+      failNext = url.searchParams.get('unpaid') ? 'unpaid' : 'paid'
       return send(res, { ok: true })
     }
     if (url.pathname.endsWith('/chat/completions') && req.method === 'POST') {
       completions++
       if (failNext) {
+        const kind = failNext
         failNext = false
-        return send(res, { error: { message: 'miner broke' } }, 500)
+        return send(res, { error: { message: `miner broke (${kind})` } }, 500)
       }
       const body = JSON.parse(await readBody(req)) as { messages: Msg[] }
       const content = reply(body.messages)

@@ -124,6 +124,20 @@ check('failed paid call is not retried', (await mockCount()) - before1 === 1, St
 check('wallet pauses after a failed call', (await call<{ wallet: { state: string } }>('/api/me', broke.token)).data.wallet.state === 'paused')
 check('admin can lift pauses', (await call('/api/admin/flop-reset', admin.token, 'POST', {})).status === 200)
 
+// A failure that cost nothing (escrow came back) is repeated exactly once and the run still finishes
+await call('/api/me/wallet/claim', broke.token, 'POST', {})
+// the first run after a reset also pays for the model self-test, so measure the second
+await waitRun(await testRun(brokeAgent.data.agent.id, broke.token), broke.token, ['done', 'failed'])
+await call('/api/me/wallet/claim', broke.token, 'POST', {})
+const base0 = await mockCount()
+await waitRun(await testRun(brokeAgent.data.agent.id, broke.token), broke.token, ['done', 'failed'])
+const normal = (await mockCount()) - base0
+await call('/api/me/wallet/claim', broke.token, 'POST', {})
+const before2 = await mockCount()
+await fetch(`${MOCK}/fail-next?unpaid=1`)
+const again = await waitRun(await testRun(brokeAgent.data.agent.id, broke.token), broke.token, ['done', 'failed'])
+check('unpaid failure is retried once and the run completes', again?.status === 'done' && (await mockCount()) - before2 === normal + 1, `${again?.status} ${(await mockCount()) - before2} vs ${normal} normally`)
+
 // Compete
 for (const a of agents) await call(`/api/agents/${a.id}`, admin.token, 'PATCH', { active: true })
 const arena0 = await call<{ problems: Array<{ id: string; revealed: unknown; statement: string }> }>('/api/arena', admin.token)

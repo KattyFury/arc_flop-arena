@@ -107,7 +107,12 @@ export async function runSession(secret: FlopSecret, req: SessionRequest): Promi
       headers: { 'content-type': 'application/json', authorization: 'Bearer mock-key' },
       body: JSON.stringify({ model: req.model, messages: req.messages, max_tokens: req.maxTokens }),
     })
-    if (!r.ok) throw new Error(`Mock miner answered ${r.status}`)
+    if (!r.ok) {
+      const body = await r.text()
+      // A failure the miner reports as unpaid leaves the wallet untouched; any other one keeps the escrow.
+      if (!body.includes('(unpaid)')) mock.balances.set(pair.address, mockBalance(pair.address) - req.escrowFlop)
+      throw new Error(`Mock miner answered ${r.status}`)
+    }
     const j = (await r.json()) as { choices: Array<{ message: { content: string } }>; usage?: { prompt_tokens?: number; completion_tokens?: number } }
     mock.balances.set(pair.address, mockBalance(pair.address) - req.escrowFlop - 0.0085)
     return { content: j.choices[0].message.content, promptTokens: j.usage?.prompt_tokens ?? 0, completionTokens: j.usage?.completion_tokens ?? 0 }

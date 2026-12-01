@@ -21,6 +21,9 @@ const DIST = resolve(process.cwd(), 'dist')
  */
 const TRUST_PROXY = process.env.TRUST_PROXY
 
+/** Writes and sign-ins allowed per client per minute. */
+const WRITE_LIMIT = Number(process.env.ARENA_WRITE_LIMIT) || 40
+
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -48,7 +51,7 @@ function limited(req: IncomingMessage): boolean {
     hits.set(key, { at: t, n: 1 })
     return false
   }
-  return ++h.n > (write ? 40 : 600)
+  return ++h.n > (write ? WRITE_LIMIT : 600)
 }
 
 function serveStatic(req: IncomingMessage, res: ServerResponse) {

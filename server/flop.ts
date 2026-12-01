@@ -260,12 +260,11 @@ async function requireLiveMiner() {
   if (chain.isMock() || now() - picked.checkedAt < MINER_CHECK_MS) return
   const fixed = pinned()
   const known = fixed ? [fixed] : [picked.choice ?? DEFAULT_MINER, DEFAULT_MINER, ...(await discoverMiners(ESCROW_FLOP))]
-  let reason = 'Every known miner failed in the last hour. Nothing more is spent until one can be tried again.'
-  const seen = new Set<string>()
-  for (const candidate of known) {
-    if (seen.has(candidate.miner)) continue
-    seen.add(candidate.miner)
-    if (!fixed && (picked.badUntil.get(candidate.miner) ?? 0) > now()) continue
+  let reason = 'No miner passed the check.'
+  const unique = known.filter((c, i) => known.findIndex((k) => k.miner === c.miner) === i)
+  // Miners that failed recently go last: another one is preferred, but the only one is still used.
+  const recent = (c: MinerChoice) => ((picked.badUntil.get(c.miner) ?? 0) > now() ? 1 : 0)
+  for (const candidate of fixed ? unique : [...unique].sort((x, y) => recent(x) - recent(y))) {
     const verdict = await checkMiner(candidate.miner)
     if (verdict.ok) {
       if (candidate.miner !== miner().miner) console.log(`[flop] switching miner to ${candidate.endpoint}`)
@@ -287,61 +286,71 @@ async function paidCall(owner: string, req: { messages: ChatMsg[]; maxTokens: nu
   if (signal?.aborted) throw new FlopError('aborted', 'Run cancelled')
   if (health.pausedUntil > now()) throw new FlopError('paused', `The miner is failing, so all agents are waiting. Last error: ${health.reason}`)
   if (w.pausedUntil > now()) throw new FlopError('paused', w.pauseReason ?? 'Paused after an error')
-  if (spentToday(w).flop + callCost() > w.dailyCap) throw new FlopError('cap', `Daily cap of ${w.dailyCap} FLOP reached`)
 
-  const before = await refreshBalance(owner)
-  if (before === null) throw new FlopError('paused', `Could not read the wallet balance: ${w.balanceError}`)
-  if (before < callCost()) throw new FlopError('funds', `Wallet has ${round(before)} FLOP, one call needs ${round(callCost())}`)
-  await requireLiveMiner()
+  // A call that provably cost only network fees (the escrow came back) may be repeated once. Anything that
+  // may have been paid is never repeated.
+  for (let attempt = 0; ; attempt++) {
+    if (spentToday(w).flop + callCost() > w.dailyCap) throw new FlopError('cap', `Daily cap of ${w.dailyCap} FLOP reached`)
+    const before = await refreshBalance(owner)
+    if (before === null) throw new FlopError('paused', `Could not read the wallet balance: ${w.balanceError}`)
+    if (before < callCost()) throw new FlopError('funds', `Wallet has ${round(before)} FLOP, one call needs ${round(callCost())}`)
+    await requireLiveMiner()
 
-  const day = today()
-  addSpend(w, day, { flop: callCost() }) // reserve first
-  const m = miner()
-  // The real cost is what left the wallet. A refill landing mid-call would hide it, then the reservation stays.
-  const settle = async (ok: boolean, timedOut = false) => {
-    const after = await refreshBalance(owner)
-    const diff = after === null ? -1 : before - after
-    // A timed-out session can still settle later, so with no visible movement it keeps the full reservation.
-    const real = diff > 0 && diff <= callCost() * 2 ? diff : ok || timedOut ? callCost() : diff === 0 ? 0 : callCost()
-    addSpend(w, day, { flop: real - callCost(), calls: ok ? 1 : 0, failed: ok ? 0 : 1 })
-    return round(real)
-  }
-  try {
-    const maxTokens = Math.min(LIMITS.maxOutputTokens, req.maxTokens)
+    const day = today()
+    addSpend(w, day, { flop: callCost() }) // reserve first
+    const m = miner()
+    // The real cost is what left the wallet. A refill landing mid-call would hide it, then the reservation stays.
+    const settle = async (ok: boolean, timedOut = false) => {
+      const after = await refreshBalance(owner)
+      const diff = after === null ? -1 : before - after
+      // A timed-out session can still settle later, so with no visible movement it keeps the full reservation.
+      const real = diff > 0 && diff <= callCost() * 2 ? diff : ok || timedOut ? callCost() : diff === 0 ? 0 : callCost()
+      addSpend(w, day, { flop: real - callCost(), calls: ok ? 1 : 0, failed: ok ? 0 : 1 })
+      return { real: round(real), known: after !== null }
+    }
     let channelId = ''
-    const onChannel = (id: string) => {
-      channelId = id
-      w.openChannels = [...(w.openChannels ?? []), id]
-      flush() // must survive a crash
+    try {
+      const maxTokens = Math.min(LIMITS.maxOutputTokens, req.maxTokens)
+      const onChannel = (id: string) => {
+        channelId = id
+        w.openChannels = [...(w.openChannels ?? []), id]
+        flush() // must survive a crash
+      }
+      const r = await withTimeout(
+        chain.runSession(secretOf(w), { ...m, model: MODEL, messages: req.messages, maxTokens, onChannel }),
+        LIMITS.callTimeoutMs,
+        `The miner did not finish within ${LIMITS.callTimeoutMs / 1000}s`,
+      )
+      health.failures = 0
+      w.openChannels = w.openChannels?.filter((id) => id !== channelId)
+      const { real: flop } = await settle(true)
+      const promptTokens = r.promptTokens || estimateTokens(req.messages)
+      const completionTokens = r.completionTokens || Math.ceil(r.content.length / 4)
+      return { content: r.content, promptTokens, completionTokens, totalTokens: promptTokens + completionTokens, flop }
+    } catch (e) {
+      const message = `${(e as Error).message.slice(0, 200)} (last step: ${chain.lastMinerStep(m.endpoint)})`
+      const timedOut = /did not finish within/.test(message)
+      const { real: paid, known } = await settle(false, timedOut)
+      // Only fees left the wallet: the SDK got the escrow back, so nothing was bought.
+      const unpaid = known && !timedOut && paid < ESCROW_FLOP / 2
+      if (unpaid && attempt === 0 && !signal?.aborted) {
+        console.warn(`[flop] call failed without payment, trying once more: ${message}`)
+        continue
+      }
+      const wait = unpaid ? PAUSE_UNPAID_MS : PAUSE_MS
+      w.pausedUntil = now() + wait
+      // Try a different miner next time, if there is one.
+      picked.badUntil.set(m.miner, now() + PAUSE_MS)
+      picked.checkedAt = 0
+      w.pauseReason = `A FLOP call failed (${unpaid ? 'nothing was paid' : 'it may have been paid'}): ${message}. Waiting ${wait / 60_000} minutes.`
+      if (++health.failures >= 3) {
+        health.pausedUntil = now() + PAUSE_MS
+        health.reason = message
+      }
+      save()
+      console.error(`[flop] paid call failed for ${owner.slice(0, 10)}: ${message}`)
+      throw new FlopError('call', `Paid FLOP call failed: ${message}`)
     }
-    const r = await withTimeout(
-      chain.runSession(secretOf(w), { ...m, model: MODEL, messages: req.messages, maxTokens, onChannel }),
-      LIMITS.callTimeoutMs,
-      `The miner did not finish within ${LIMITS.callTimeoutMs / 1000}s`,
-    )
-    health.failures = 0
-    w.openChannels = w.openChannels?.filter((id) => id !== channelId)
-    const flop = await settle(true)
-    const promptTokens = r.promptTokens || estimateTokens(req.messages)
-    const completionTokens = r.completionTokens || Math.ceil(r.content.length / 4)
-    return { content: r.content, promptTokens, completionTokens, totalTokens: promptTokens + completionTokens, flop }
-  } catch (e) {
-    const message = `${(e as Error).message.slice(0, 200)} (last step: ${chain.lastMinerStep(m.endpoint)})`
-    const paid = await settle(false, /did not finish within/.test(message))
-    // Proven unpaid (the balance did not move) is usually a chain or network blip: wait less.
-    const wait = paid === 0 ? PAUSE_UNPAID_MS : PAUSE_MS
-    w.pausedUntil = now() + wait
-    // Try a different miner next time, if there is one.
-    picked.badUntil.set(m.miner, now() + PAUSE_MS)
-    picked.checkedAt = 0
-    w.pauseReason = `A FLOP call failed (${paid === 0 ? 'nothing was paid' : 'it may have been paid'}): ${message}. Waiting ${wait / 60_000} minutes.`
-    if (++health.failures >= 3) {
-      health.pausedUntil = now() + PAUSE_MS
-      health.reason = message
-    }
-    save()
-    console.error(`[flop] paid call failed for ${owner.slice(0, 10)}: ${message}`)
-    throw new FlopError('call', `Paid FLOP call failed: ${message}`)
   }
 }
 

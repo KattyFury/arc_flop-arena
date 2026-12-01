@@ -1,5 +1,5 @@
 /**
- * Spends REAL testnet FLOP: self-test (3 calls) plus one easy problem, capped at 1.2 FLOP.
+ * Spends REAL testnet FLOP: self-test (3 calls) plus one easy problem, capped at 2 FLOP.
  * Needs FLOP_TESTNET_KEYSTORE and FLOP_TESTNET_KEYSTORE_PASSWORD, and a throwaway ARENA_DATA_FILE.
  */
 import { readFileSync } from 'node:fs'
@@ -13,7 +13,7 @@ const owner = '0x0000000000000000000000000000000000000001'
 db().users[owner] ??= { address: owner, createdAt: Date.now() }
 const json: unknown = JSON.parse(readFileSync(process.env.FLOP_TESTNET_KEYSTORE!, 'utf8'))
 const wallet = await importWallet(owner, { type: 'keystore', json, password: process.env.FLOP_TESTNET_KEYSTORE_PASSWORD! })
-wallet.dailyCap = 1.2
+wallet.dailyCap = 2
 
 const t0 = Date.now()
 const stamp = () => `[${Math.round((Date.now() - t0) / 1000)}s]`
