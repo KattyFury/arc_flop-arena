@@ -44,7 +44,7 @@ answers, not who computed them).
 ## Open points for Hiếu
 
 - Repo is public (secret scan of all history: no keys; an old HANDOFF revision mentions the VPS IP sslip URL).
-- The VPS store still holds the old multi-user data (your account, test agent). The hub ignores it. Your Telegram bot
+- The old multi-user data on the VPS (your test account and agents) is gone with the volume. Your Telegram bot
   `@nguyen0xhieu_flop_bot` had its webhook deleted; connect it in your own install.
 - `scripts/compass-deploy.ts` (Arc Studio leftover) still fails typecheck/lint.
 
