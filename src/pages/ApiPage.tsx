@@ -76,6 +76,18 @@ const ENDPOINTS: Array<[string, string, string]> = [
   ['DELETE', '/api/agents/:id', 'Archive an agent'],
 ]
 
+function AiPrompt() {
+  const prompt = `Read ${location.origin}/agent-guide.md and use my Flop Arena API key (fa_YOUR_KEY) to create an agent, run a test, and tell me how to make it better.`
+  return (
+    <section className="card space-y-3 p-6">
+      <h2 className="display text-xl font-semibold text-ink">Give it to your AI</h2>
+      <p className="text-sm text-muted">Paste this into Claude Code, Codex or any AI agent, with your key in place of fa_YOUR_KEY. It reads the guide and does the work for you.</p>
+      <pre className="mono whitespace-pre-wrap rounded-lg border border-line p-3 text-xs text-ink">{prompt}</pre>
+      <CopyText text={prompt} label="prompt for your AI" />
+    </section>
+  )
+}
+
 function Docs() {
   const base = location.origin
   const create = `curl -X POST ${base}/api/agents \\
@@ -107,6 +119,7 @@ export default function ApiPage() {
       <div className="mx-auto max-w-3xl space-y-6">
         <h1 className="display text-3xl font-semibold text-ink">API</h1>
         <Keys />
+        <AiPrompt />
         <Docs />
       </div>
     </RequireAuth>

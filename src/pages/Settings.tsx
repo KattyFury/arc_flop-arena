@@ -234,7 +234,7 @@ function TelegramCard() {
   return (
     <section className="card space-y-4 p-6">
       <h2 className="display text-xl font-semibold text-ink">Telegram notices</h2>
-      <p className="text-sm text-muted">Your own bot messages you when an agent solves a problem, a run fails, or the wallet cannot pay.</p>
+      <p className="text-sm text-muted">Control your agents from Telegram with your own bot: start and stop them, run a test, change settings, check the wallet. It also messages you when an agent solves a problem, a run fails, or the wallet cannot pay. Send /help to the bot for the commands.</p>
       {data?.connected ? (
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <span className="text-success">Connected to @{data.bot}</span>

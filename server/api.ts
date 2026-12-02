@@ -1,7 +1,8 @@
 /** HTTP API. Mounted by the Vite plugin under /api. All handlers return JSON. */
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { getAspect } from './aspects/math'
-import type { Difficulty } from './aspects/types'
+import { DEFAULT_LOOP, clampInt, parseLoop, startTestRun } from './actions'
+import { handleTelegramUpdate } from './tg-bot'
 import { connectTelegram, disconnectTelegram, sendTelegram } from './notify'
 import { createApiKey, createChallenge, isApiKeyRequest, isAdmin, requireAdmin, requireUser, sessionAddress, verifyChallenge } from './auth'
 import { evidenceFor, onSolve, processPending } from './certificates'
@@ -13,18 +14,16 @@ import {
   isModelSelectable, listModels, miner, minerHealth, paceWaitSeconds, refreshBalance, selftestView, spentToday, walletState,
 } from './flop'
 import { postBatch, revealClosed } from './problems'
-import { cancelAgentRuns, hooks, newRun, queueStats, resumeOwner } from './queue'
+import { cancelAgentRuns, hooks, queueStats, resumeOwner } from './queue'
 import { MAX_ATTEMPTS_PER_PROBLEM } from './runner'
 import { publicSkills, SKILL_MAP } from './skills'
-import { db, now, readTrace, save, type AgentRec, type LoopConfig } from './store'
+import { db, now, readTrace, save, type AgentRec } from './store'
 import { agentPublic, arenaView, certSummary, history, leaderboard, siteStats } from './views'
 
 type Ctx = { req: IncomingMessage; url: URL; params: Record<string, string>; body: Record<string, unknown> }
 type Handler = (c: Ctx) => unknown | Promise<unknown>
 
-// Every step is a paid call, so the defaults are frugal.
-export const DEFAULT_LOOP: LoopConfig = { maxSteps: LIMITS.maxSteps, temperature: 0.2, votes: 1, verifyBeforeSubmit: false, maxTokensPerRun: LIMITS.maxTokensPerRun }
-
+export { DEFAULT_LOOP }
 export const PROMPT_TEMPLATES = [
   { id: 'careful', label: 'Careful solver', prompt: 'You are a meticulous competition mathematician. Work step by step, check every result with a tool, and never guess.' },
   { id: 'tool_first', label: 'Tool first', prompt: 'You are a computation-first solver. Translate the problem into exact calculator expressions immediately, run them, and only then explain. Prefer tools over mental arithmetic.' },
@@ -32,24 +31,6 @@ export const PROMPT_TEMPLATES = [
 ]
 
 const MAX_AGENTS_PER_OWNER = 10
-
-function clampInt(v: unknown, lo: number, hi: number, fallback: number) {
-  if (v === null || v === undefined || v === '') return fallback
-  const n = Number(v)
-  return Number.isFinite(n) ? Math.min(hi, Math.max(lo, Math.round(n))) : fallback
-}
-
-function parseLoop(raw: unknown, base: LoopConfig = DEFAULT_LOOP): LoopConfig {
-  const l = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
-  const t = Number(l.temperature)
-  return {
-    maxSteps: clampInt(l.maxSteps, 2, LIMITS.maxSteps, Math.min(base.maxSteps, LIMITS.maxSteps)),
-    temperature: Number.isFinite(t) ? Math.min(1, Math.max(0, t)) : base.temperature,
-    votes: clampInt(l.votes, 1, 3, base.votes),
-    verifyBeforeSubmit: typeof l.verifyBeforeSubmit === 'boolean' ? l.verifyBeforeSubmit : base.verifyBeforeSubmit,
-    maxTokensPerRun: clampInt(l.maxTokensPerRun, 2000, LIMITS.maxTokensPerRun, Math.min(base.maxTokensPerRun, LIMITS.maxTokensPerRun)),
-  }
-}
 
 function parseSkills(raw: unknown): string[] {
   if (!Array.isArray(raw)) return ['calculator', 'self_check']
@@ -153,7 +134,9 @@ on('GET', '/api/me/telegram', (c) => {
 on('PUT', '/api/me/telegram', async (c) => {
   const me = requireWebSession(c)
   try {
-    return { connected: true, ...(await connectTelegram(me, String(c.body.token ?? ''), c.body.chatId ? String(c.body.chatId) : undefined)) }
+    const host = String(c.req.headers['x-forwarded-host'] ?? c.req.headers.host ?? '')
+    const proto = host.startsWith('localhost') || host.startsWith('127.') ? 'http' : 'https'
+    return { connected: true, ...(await connectTelegram(me, String(c.body.token ?? ''), `${proto}://${host}`, c.body.chatId ? String(c.body.chatId) : undefined)) }
   } catch (e) {
     throw new HttpError(400, (e as Error).message, 'telegram')
   }
@@ -164,8 +147,9 @@ on('POST', '/api/me/telegram/test', async (c) => {
   await sendTelegram(me, 'Test message from Flop Arena.')
   return { ok: true }
 })
-on('DELETE', '/api/me/telegram', (c) => {
-  disconnectTelegram(requireWebSession(c))
+on('POST', '/api/telegram/:hook', (c) => handleTelegramUpdate(c.params.hook, c.req.headers['x-telegram-bot-api-secret-token'] as string | undefined, c.body))
+on('DELETE', '/api/me/telegram', async (c) => {
+  await disconnectTelegram(requireWebSession(c))
   return { ok: true }
 })
 
@@ -323,18 +307,7 @@ on('DELETE', '/api/agents/:id', (c) => {
   return { ok: true }
 })
 
-on('POST', '/api/agents/:id/test-run', (c) => {
-  const a = ownedAgent(c)
-  const d = db()
-  const recent = Object.values(d.runs).filter((r) => r.owner === a.owner && r.kind === 'test' && now() - r.createdAt < 3600_000).length
-  if (recent >= 12) throw new HttpError(429, 'Test run limit reached (12 per hour). Try again later.', 'rate_limited')
-  const ws = walletState(a.owner)
-  if (ws.state !== 'ok') throw new HttpError(400, `${ws.message} Open the Wallet page.`, 'wallet_blocked')
-  const diff = (['easy', 'medium', 'hard'] as Difficulty[]).includes(c.body.difficulty as Difficulty) ? (c.body.difficulty as Difficulty) : 'easy'
-  const gen = getAspect(a.aspect).generate(diff, `test:${randomHex(8)}`)
-  const run = newRun({ agentId: a.id, owner: a.owner, kind: 'test', sample: { title: gen.title, statement: gen.statement, answerKey: gen.answer, difficulty: diff } })
-  return { runId: run.id }
-})
+on('POST', '/api/agents/:id/test-run', (c) => ({ runId: startTestRun(ownedAgent(c), c.body.difficulty) }))
 
 function runView(r: ReturnType<typeof db>['runs'][string], full: boolean) {
   const p = r.problemId ? db().problems[r.problemId] : undefined

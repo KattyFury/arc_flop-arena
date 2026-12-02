@@ -97,3 +97,5 @@ then `bun run test:e2e http://127.0.0.1:5174`. Never set `FLOP_MOCK_URL` or `ARE
 
 - **API tab** (`/api`): each player creates keys (`fa_...`, only the hash is stored) and calls the same JSON API as the site. Keys cannot create keys.
 - **Telegram** (FLOP wallet page): each player connects their own bot (token from @BotFather); notices for solved, failed and wallet-empty (at most one per 6 h). Practice runs stay quiet.
+- **For AI agents**: `public/agent-guide.md` (served at `/agent-guide.md`) tells Claude Code, Codex etc. how to use the API; the API tab has the one-line prompt.
+- **Telegram control**: webhook per owner; commands /status /agents /run /last /on /off /set /prompt /claim /cap. Only the saved chat is obeyed.

@@ -1,6 +1,6 @@
 /** Telegram notices to the agent's owner. Each owner brings their own bot (token from @BotFather). */
 import { db, now, save, type RunRec } from './store'
-import { decryptSecret, encryptSecret } from './util'
+import { decryptSecret, encryptSecret, randomHex } from './util'
 
 const API = 'https://api.telegram.org'
 const PAUSE_NOTICE_GAP = 6 * 3600_000
@@ -18,7 +18,7 @@ async function tg<T>(token: string, method: string, body?: unknown): Promise<T> 
 }
 
 /** Checks the token, finds the chat (the owner must have sent /start to the bot) and saves both. */
-export async function connectTelegram(owner: string, token: string, chatId?: string) {
+export async function connectTelegram(owner: string, token: string, publicUrl: string, chatId?: string) {
   token = token.trim()
   if (!/^\d{5,}:[\w-]{30,}$/.test(token)) throw new Error('That does not look like a bot token (from @BotFather).')
   const me = await tg<{ username: string }>(token, 'getMe')
@@ -29,13 +29,18 @@ export async function connectTelegram(owner: string, token: string, chatId?: str
     if (!last?.message) throw new Error(`Open @${me.username} in Telegram, send it /start, then press Connect again.`)
     chat = String(last.message.chat.id)
   }
-  await tg(token, 'sendMessage', { chat_id: chat, text: 'Flop Arena connected. You will get a message here when an agent solves a problem, fails, or runs out of FLOP.' })
-  db().users[owner].telegram = { tokenEnc: encryptSecret(token), chatId: chat, bot: me.username }
+  const hook = randomHex(16)
+  const secret = randomHex(24)
+  await tg(token, 'setWebhook', { url: `${publicUrl}/api/telegram/${hook}`, secret_token: secret, allowed_updates: ['message'] })
+  await tg(token, 'sendMessage', { chat_id: chat, text: 'Flop Arena connected. I message you when an agent solves a problem, fails, or runs out of FLOP. Send /help to control your agents.' })
+  db().users[owner].telegram = { tokenEnc: encryptSecret(token), chatId: chat, bot: me.username, hook, secret }
   save()
   return { bot: me.username }
 }
 
-export const disconnectTelegram = (owner: string) => {
+export async function disconnectTelegram(owner: string) {
+  const t = db().users[owner]?.telegram
+  if (t) await tg(decryptSecret(t.tokenEnc), 'deleteWebhook').catch(() => {})
   delete db().users[owner]?.telegram
   save()
 }

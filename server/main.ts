@@ -29,6 +29,7 @@ const TYPES: Record<string, string> = {
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.md': 'text/markdown; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -42,6 +43,7 @@ const hits = new Map<string, { at: number; n: number }>()
 function limited(req: IncomingMessage): boolean {
   const header = TRUST_PROXY === 'cloudflare' ? req.headers['cf-connecting-ip'] : TRUST_PROXY === '1' ? req.headers['x-forwarded-for'] : undefined
   const ip = String(header ?? req.socket.remoteAddress ?? '').split(',').pop()!.trim()
+  if (req.url?.startsWith('/api/telegram/')) return false // Telegram's shared IPs; the path is secret
   const write = req.method !== 'GET' || req.url?.startsWith('/api/auth/')
   const key = `${write ? 'w' : 'r'}:${ip}`
   const t = Date.now()
