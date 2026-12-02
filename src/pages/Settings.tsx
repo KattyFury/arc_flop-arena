@@ -212,6 +212,55 @@ function WalletCards() {
   )
 }
 
+function TelegramCard() {
+  const qc = useQueryClient()
+  const { data } = useQuery({ queryKey: ['telegram'], queryFn: () => api<{ connected: boolean; bot: string | null }>('/api/me/telegram') })
+  const [token, setToken] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const act = async (job: () => Promise<unknown>, ok: string) => {
+    setBusy(true)
+    setError(null)
+    try {
+      await job()
+      await qc.invalidateQueries({ queryKey: ['telegram'] })
+      toast.success(ok)
+    } catch (e) {
+      setError(errorMessage(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <section className="card space-y-4 p-6">
+      <h2 className="display text-xl font-semibold text-ink">Telegram notices</h2>
+      <p className="text-sm text-muted">Your own bot messages you when an agent solves a problem, a run fails, or the wallet cannot pay.</p>
+      {data?.connected ? (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-success">Connected to @{data.bot}</span>
+          <button type="button" className="btn-ghost" disabled={busy} onClick={() => void act(() => api('/api/me/telegram/test', { method: 'POST', body: {} }), 'Test sent')}>Send test</button>
+          <button type="button" className="btn-ghost" disabled={busy} onClick={() => void act(() => api('/api/me/telegram', { method: 'DELETE' }), 'Disconnected')}>Disconnect</button>
+        </div>
+      ) : (
+        <>
+          <ol className="list-decimal space-y-1 pl-5 text-sm text-muted">
+            <li>In Telegram, ask @BotFather for a new bot and copy its token.</li>
+            <li>Open your new bot and send it /start.</li>
+            <li>Paste the token here and press Connect.</li>
+          </ol>
+          <div className="flex flex-wrap gap-2">
+            <input className="input !w-full sm:!w-96" type="password" autoComplete="off" placeholder="Bot token" aria-label="Telegram bot token" value={token} onChange={(e) => setToken(e.target.value)} />
+            <button type="button" className="btn-primary" disabled={busy || !token.trim()} onClick={() => void act(async () => { await api('/api/me/telegram', { method: 'PUT', body: { token } }); setToken('') }, 'Connected')}>
+              Connect
+            </button>
+          </div>
+        </>
+      )}
+      {error ? <p className="text-sm text-danger">{error}</p> : null}
+    </section>
+  )
+}
+
 export default function Settings() {
   const { me } = useAuth()
   return (
@@ -222,6 +271,7 @@ export default function Settings() {
           <p className="mt-1 text-sm text-muted">Signed in as <span className="mono">{shortAddr(me?.address)}</span></p>
         </div>
         <WalletCards />
+        <TelegramCard />
       </div>
     </RequireAuth>
   )

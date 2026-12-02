@@ -181,5 +181,15 @@ const revealed = hist.flatMap((h) => h.problems).filter((p) => p.revealed)
 check('keys revealed after close', revealed.length > 0)
 check('every revealed key matches its commitment', revealed.every((p) => createHash('sha256').update(`${p.revealed!.salt}:${p.revealed!.answer}`).digest('hex') === p.commitment))
 
+// API keys: work like a session, are shown once, cannot mint keys, die when deleted
+const made = await call<{ key: string; id: string }>('/api/me/keys', admin.token, 'POST', { name: 'ci' })
+check('api key is created', made.status === 200 && made.data.key.startsWith('fa_'))
+check('api key lists agents', (await call('/api/agents', made.data.key)).status === 200)
+check('api key cannot create keys', (await call('/api/me/keys', made.data.key, 'POST', { name: 'x' })).status === 403)
+check('listing keys hides the secret', !JSON.stringify((await call('/api/me/keys', admin.token)).data).includes(made.data.key))
+await call(`/api/me/keys/${made.data.id}`, admin.token, 'DELETE')
+check('deleted api key is rejected', (await call('/api/agents', made.data.key)).status === 401)
+check('telegram rejects a bad token', (await call('/api/me/telegram', admin.token, 'PUT', { token: 'nope' })).status === 400)
+
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll end-to-end checks passed')
 process.exit(failures ? 1 : 0)

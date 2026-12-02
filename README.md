@@ -92,3 +92,8 @@ Offline end-to-end test (no FLOP spent): start `bun run mock:gateway`, start a s
 then `bun run test:e2e http://127.0.0.1:5174`. Never set `FLOP_MOCK_URL` or `ARENA_DEV_TOOLS` on a real server.
 
 `scripts/flop-proof.ts` spends real FLOP (capped at 1.2).
+
+## API and Telegram
+
+- **API tab** (`/api`): each player creates keys (`fa_...`, only the hash is stored) and calls the same JSON API as the site. Keys cannot create keys.
+- **Telegram** (FLOP wallet page): each player connects their own bot (token from @BotFather); notices for solved, failed and wallet-empty (at most one per 6 h). Practice runs stay quiet.

@@ -2,7 +2,8 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { getAspect } from './aspects/math'
 import type { Difficulty } from './aspects/types'
-import { createChallenge, isAdmin, requireAdmin, requireUser, sessionAddress, verifyChallenge } from './auth'
+import { connectTelegram, disconnectTelegram, sendTelegram } from './notify'
+import { createApiKey, createChallenge, isApiKeyRequest, isAdmin, requireAdmin, requireUser, sessionAddress, verifyChallenge } from './auth'
 import { evidenceFor, onSolve, processPending } from './certificates'
 import { certificateAddress, circleConfigured, createEoaWallet, ensureVerifierWallet, signerMode, usdcBalanceOf } from './wallets'
 import { env } from './env'
@@ -124,6 +125,48 @@ on('POST', '/api/auth/verify', (c) => verifyChallenge(String(c.body.address ?? '
 on('GET', '/api/me', (c) => {
   const me = requireUser(c.req)
   return { address: me, isAdmin: isAdmin(me), wallet: walletView(me), agents: Object.values(db().agents).filter((a) => a.owner === me && !a.archived).length }
+})
+
+/** Keys and the Telegram link are managed from the web page only (a leaked key must not be able to mint more). */
+const requireWebSession = (c: Ctx) => {
+  const me = requireUser(c.req)
+  if (isApiKeyRequest(c.req)) throw new HttpError(403, 'Use the website to manage keys and notices', 'web_only')
+  return me
+}
+
+on('GET', '/api/me/keys', (c) => {
+  const me = requireWebSession(c)
+  return { keys: (db().users[me].apiKeys ?? []).map(({ hash: _h, ...k }) => k) }
+})
+on('POST', '/api/me/keys', (c) => createApiKey(requireWebSession(c), str(c.body.name, 1, 40, 'Name')))
+on('DELETE', '/api/me/keys/:id', (c) => {
+  const u = db().users[requireWebSession(c)]
+  u.apiKeys = (u.apiKeys ?? []).filter((k) => k.id !== c.params.id)
+  save()
+  return { ok: true }
+})
+
+on('GET', '/api/me/telegram', (c) => {
+  const t = db().users[requireWebSession(c)].telegram
+  return { connected: Boolean(t), bot: t?.bot ?? null }
+})
+on('PUT', '/api/me/telegram', async (c) => {
+  const me = requireWebSession(c)
+  try {
+    return { connected: true, ...(await connectTelegram(me, String(c.body.token ?? ''), c.body.chatId ? String(c.body.chatId) : undefined)) }
+  } catch (e) {
+    throw new HttpError(400, (e as Error).message, 'telegram')
+  }
+})
+on('POST', '/api/me/telegram/test', async (c) => {
+  const me = requireWebSession(c)
+  if (!db().users[me].telegram) throw new HttpError(400, 'Connect a bot first', 'no_telegram')
+  await sendTelegram(me, 'Test message from Flop Arena.')
+  return { ok: true }
+})
+on('DELETE', '/api/me/telegram', (c) => {
+  disconnectTelegram(requireWebSession(c))
+  return { ok: true }
 })
 
 on('GET', '/api/me/wallet', async (c) => {

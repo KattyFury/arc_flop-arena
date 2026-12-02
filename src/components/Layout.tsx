@@ -11,6 +11,7 @@ const NAV = [
   { to: '/agents', label: 'My agents' },
   { to: '/leaderboard', label: 'Leaderboard' },
   { to: '/settings', label: 'FLOP wallet' },
+  { to: '/api', label: 'API' },
 ]
 
 function Mark() {

@@ -31,6 +31,9 @@ export interface UserRec {
   createdAt: number
   flop?: FlopWalletRec
   oldFlopWallets?: Array<{ address: string; enc: string }>
+  /** Keys for scripts and other programs; only the hash is kept. */
+  apiKeys?: Array<{ id: string; name: string; prefix: string; hash: string; createdAt: number; lastUsedAt?: number }>
+  telegram?: { tokenEnc: string; chatId: string; bot: string; lastPausedAt?: number }
 }
 
 export interface LoopConfig {

@@ -7,6 +7,7 @@ import { extractAction, runAgentLoop } from './agent-runtime'
 import { onSolve } from './certificates'
 import { FlopError, LIMITS, ensureSelftest } from './flop'
 import { isOpen } from './problems'
+import { notifyRun } from './notify'
 import { archiveTrace, db, now, save, type RunRec, type TraceStep } from './store'
 import { randomHex } from './util'
 
@@ -19,6 +20,7 @@ function finish(run: RunRec, status: RunRec['status'], patch: Partial<RunRec> = 
   Object.assign(run, patch, { status, finishedAt: now() })
   if (status !== 'queued' && status !== 'paused_key') archiveTrace(run)
   save()
+  notifyRun(run)
 }
 
 export async function executeRun(run: RunRec, signal: AbortSignal): Promise<void> {

@@ -5,6 +5,7 @@ import Admin from '@/pages/Admin'
 import AgentBuilder from '@/pages/AgentBuilder'
 import AgentProfile from '@/pages/AgentProfile'
 import Agents from '@/pages/Agents'
+import ApiPage from '@/pages/ApiPage'
 import Arena from '@/pages/Arena'
 import Certificate from '@/pages/Certificate'
 import Leaderboard from '@/pages/Leaderboard'
@@ -22,6 +23,7 @@ function Routes() {
   const cert = matchPath('/certificate/:id', path)
   if (cert) return <Certificate id={cert.id} />
   if (path === '/leaderboard') return <Leaderboard />
+  if (path === '/api') return <ApiPage />
   if (path === '/settings') return <Settings />
   if (path === '/admin') return <Admin />
   return (

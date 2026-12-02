@@ -2,7 +2,7 @@ import type { IncomingMessage } from 'node:http'
 import { verifyMessage } from 'viem'
 import { env } from './env'
 import { db, now, save } from './store'
-import { HttpError, isAddress, lc, randomHex } from './util'
+import { HttpError, isAddress, lc, randomHex, sha256Hex } from './util'
 
 const CHALLENGE_TTL = 5 * 60_000
 const SESSION_TTL = 7 * 24 * 3600_000
@@ -54,10 +54,43 @@ export async function verifyChallenge(address: string, message: string, signatur
   return { token, address: addr, isAdmin: isAdmin(addr) }
 }
 
+export const API_KEY_PREFIX = 'fa_'
+export const MAX_API_KEYS = 10
+
+function addressForApiKey(key: string): string | null {
+  const hash = sha256Hex(key)
+  for (const u of Object.values(db().users)) {
+    const k = u.apiKeys?.find((x) => x.hash === hash)
+    if (k) {
+      if (!k.lastUsedAt || now() - k.lastUsedAt > 60_000) {
+        k.lastUsedAt = now()
+        save()
+      }
+      return u.address
+    }
+  }
+  return null
+}
+
+export const isApiKeyRequest = (req: IncomingMessage) => Boolean(req.headers.authorization?.startsWith(`Bearer ${API_KEY_PREFIX}`))
+
+export function createApiKey(owner: string, name: string) {
+  const u = db().users[owner]
+  u.apiKeys ??= []
+  if (u.apiKeys.length >= MAX_API_KEYS) throw new HttpError(400, `At most ${MAX_API_KEYS} keys. Delete one first.`, 'too_many_keys')
+  const key = API_KEY_PREFIX + randomHex(24)
+  const rec = { id: 'k_' + randomHex(6), name, prefix: key.slice(0, 7), hash: sha256Hex(key), createdAt: now() }
+  u.apiKeys.push(rec)
+  save()
+  return { key, id: rec.id }
+}
+
 export function sessionAddress(req: IncomingMessage): string | null {
   const h = req.headers.authorization
   if (!h?.startsWith('Bearer ')) return null
-  const s = db().sessions[h.slice(7)]
+  const bearer = h.slice(7)
+  if (bearer.startsWith(API_KEY_PREFIX)) return addressForApiKey(bearer)
+  const s = db().sessions[bearer]
   if (!s || s.exp < now()) return null
   return s.address
 }
