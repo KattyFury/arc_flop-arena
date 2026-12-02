@@ -198,7 +198,11 @@ check('api key cannot create keys', (await call('/api/me/keys', made.data.key, '
 check('listing keys hides the secret', !JSON.stringify((await call('/api/me/keys', admin.token)).data).includes(made.data.key))
 await call(`/api/me/keys/${made.data.id}`, admin.token, 'DELETE')
 check('deleted api key is rejected', (await call('/api/agents', made.data.key)).status === 401)
-check('api key cannot export the wallet', (await call('/api/me/wallet/export', made.data.key, 'POST', { password: 'x'.repeat(12) })).status === 403)
+const second = await call<{ key: string; id: string }>('/api/me/keys', admin.token, 'POST', { name: 'ci2' })
+check('api key cannot export the wallet', (await call('/api/me/wallet/export', second.data.key, 'POST', { password: 'x'.repeat(12) })).status === 403)
+check('api key cannot import a wallet', (await call('/api/me/wallet/import', second.data.key, 'POST', { mnemonic: 'a b c' })).status === 403)
+check('api key can still read and change the price limit', (await call('/api/me/wallet', second.data.key, 'PATCH', { maxPerCall: 0.2 })).status === 200)
+await call(`/api/me/keys/${second.data.id}`, admin.token, 'DELETE')
 const wv = (await call<{ maxPerCall: number; burnedTotal: number }>('/api/me/wallet', admin.token)).data
 check('wallet has a price limit and a burned total', wv.maxPerCall === 0.2 && typeof wv.burnedTotal === 'number', JSON.stringify([wv.maxPerCall, wv.burnedTotal]))
 check('price limit can be changed', (await call('/api/me/wallet', admin.token, 'PATCH', { maxPerCall: 0.5 })).status === 200 && ((await call<{ maxPerCall: number }>('/api/me/wallet', admin.token)).data.maxPerCall === 0.5))

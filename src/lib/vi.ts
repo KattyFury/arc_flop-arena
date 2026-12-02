@@ -283,7 +283,7 @@ export const VI: Record<string, string> = {
   "On a Mac open Terminal. On a VPS, connect with the SSH command your provider gave you.": "Trên Mac, mở Terminal. Trên VPS, kết nối bằng lệnh SSH mà nhà cung cấp đã đưa cho bạn.",
   "Paste one command": "Dán một lệnh",
   "A terminal running the install command": "Terminal đang chạy lệnh cài đặt",
-  "Copy this line, paste it in the window and press Enter. It builds and starts your Arena. The first time takes a few minutes.": "Sao chép dòng này, dán vào cửa sổ rồi bấm Enter. Nó tải và khởi động Arena của bạn. Lần đầu mất vài phút.",
+  "Copy this line, paste it in the window and press Enter. It builds and starts your Arena. The first time takes a few minutes.": "Sao chép dòng này, dán vào cửa sổ rồi bấm Enter. Nó dựng và khởi động Arena của bạn từ mã nguồn công khai. Lần đầu mất vài phút.",
   "the install command": "lệnh cài đặt",
   "Copy the install command": "Sao chép lệnh cài đặt",
   "Copy the Docker install command": "Sao chép lệnh cài Docker",
