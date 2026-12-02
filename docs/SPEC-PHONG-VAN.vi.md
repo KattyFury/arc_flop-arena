@@ -27,7 +27,7 @@ Bạn KHÔNG viết code, KHÔNG đề xuất kiến trúc kỹ thuật, KHÔNG 
 
 ## 3. Bối cảnh: dự án hiện đang có gì (đã chạy thật)
 
-**Tên hiện tại:** FLOP Arena. Đang chạy ở `https://arena.0xhieu.xyz` (Hiếu cũng nhắc tới `agent.0xhieu.xyz`: chưa rõ tên miền cuối cùng, xem câu hỏi ở mục 5).
+**Tên hiện tại:** FLOP Arena. Đang chạy ở `https://arena.0xhieu.xyz`.
 
 **Ý tưởng gốc của Hiếu:** ai cũng vào được, tạo một AI agent, cho nó chạy (trên VPS hoặc docker) để **đốt $FLOP đổi lấy voucher**, và phải có chức năng **nạp lại FLOP** để agent không chạy 24h rồi chết.
 
@@ -67,7 +67,7 @@ Hỏi theo thứ tự hợp lý, không nhất thiết theo thứ tự này:
 1. **Mục đích lớn nhất:** dự án này để làm gì cho Hiếu? (kiếm voucher cho bản thân / cho cộng đồng dùng / sản phẩm để quảng bá FLOP / thứ khác). Thành công sau 1 tháng trông như thế nào, đo bằng con số gì?
 2. **Người dùng chính:** ai sẽ dùng? (người không biết code / dev / người sở hữu nhiều ví) và họ vào bằng cách nào?
 3. **Công cụ hay nền tảng:** mỗi người tự chạy bản của họ (docker/VPS riêng), hay tất cả dùng một trang chung do Hiếu host, hay cả hai? Hiếu chịu chi phí VPS cho bao nhiêu người?
-4. **Tên và địa chỉ:** tên sản phẩm cuối? Tên miền cuối cùng là `agent.0xhieu.xyz` hay `arena.0xhieu.xyz`? Có giữ chữ "Arena" không?
+4. **Tên và địa chỉ:** tên sản phẩm cuối? Có giữ tên miền `arena.0xhieu.xyz` và chữ "Arena" không?
 5. **Agent làm việc gì:** chỉ toán (đấu trường có điểm), hay thêm việc khác (nghiên cứu, code...)? Việc nào quan trọng nhất? Có cần "cạnh tranh" và bảng xếp hạng không, hay chỉ cần agent chạy đốt FLOP cho tới khi lấy được voucher?
 6. **Đốt FLOP lấy voucher:** mục tiêu chính xác là gì? Đốt bao nhiêu mỗi ngày là đủ? Có cần hiện "đã đốt bao nhiêu / voucher dự kiến" trên trang không? Voucher thật sự được cấp như thế nào (Hiếu biết gì về điều kiện)?
 7. **Nạp FLOP và chạy liên tục:** người dùng muốn trải nghiệm thế nào khi hết FLOP? (tự nạp từ faucet, báo Telegram để họ nạp, tạm dừng, hay cách khác). Giới hạn 3 claim/IP/ngày thì xử lý ra sao?
