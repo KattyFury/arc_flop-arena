@@ -77,6 +77,26 @@ function plan(statement: string): { tool: string; input: Record<string, unknown>
     }
     return calc(`pow(${a},${e},${mod})`, String(r))
   }
+  if ((m = /a_0 = (-?\d+), a_1 = (-?\d+), and a_k = (-?\d+)\*a_\(k-1\) \+ (-?\d+)\*a_\(k-2\) for k >= 2\. Find a_(\d+)/.exec(statement))) {
+    let [x, y] = [BigInt(m[1]), BigInt(m[2])]
+    for (let i = 1; i < Number(m[5]); i++) [x, y] = [y, BigInt(m[3]) * y + BigInt(m[4]) * x]
+    return calc(String(y), String(y))
+  }
+  if ((m = /roots of x\^2 ([+-]) (\d+)x ([+-]) (\d+) = 0\. Compute r\^2 \+ s\^2/.exec(statement))) {
+    const sum = (m[1] === '-' ? 1 : -1) * Number(m[2])
+    const prod = (m[3] === '-' ? -1 : 1) * Number(m[4])
+    return calc(`(${sum})^2-2*(${prod})`, String(sum * sum - 2 * prod))
+  }
+  if ((m = /sum of the decimal digits of 2\^(\d+)/.exec(statement))) {
+    const digits = (2n ** BigInt(m[1])).toString().split('').reduce((s, c) => s + Number(c), 0)
+    return calc(String(digits), String(digits))
+  }
+  if ((m = /How many integers k with 1 <= k <= (\d+) satisfy gcd\(k, (\d+)\) = 1/.exec(statement))) {
+    const g = (x: number, y: number): number => (y ? g(y, x % y) : x)
+    let c = 0
+    for (let k = 1; k <= Number(m[1]); k++) if (g(k, Number(m[2])) === 1) c++
+    return calc(String(c), String(c))
+  }
   return null
 }
 

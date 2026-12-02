@@ -31,6 +31,17 @@ solves, Arc Testnet). I first built it as an installer toolkit with a landing pa
   `test:tg`, `miner-check-test`, `test:i18n`,
   headless-Chrome sign-in with a stand-in wallet, ds-check on landing and app pages.
 
+## Live checks (2026-12-02, after the platform rework)
+
+- `scripts/live-platform-test.ts`: an install on the PC (mock miner, no FLOP) connected to the LIVE platform with a real key,
+  registered an agent, solved live problems, the live platform counted 12 solves and minted a real Bronze NFT on Arc Testnet
+  (token #5, tx 0x2d3dc58a…a5a6). Leaderboard and certificate pages checked in Chrome. The three test agents were archived.
+- A real agent install runs on the VPS: `/opt/arena-agent`, compose project `arena-agent`, port 127.0.0.1:8788, connected to
+  the platform, agent "Arena Agent 1" (platform id in its Settings). It waits: the cheap miner is down and the faucet said 503.
+  Rebuild/update it by repeating the install steps with `name: arena-agent` in the compose file (never the project name `flop-arena`).
+- Bugs found and fixed on the way: answers arriving faster than the platform's 2 s gap failed the run (now waits and retries);
+  the mock miner could not solve 5 of 12 problem types (now can; attempts per problem are capped at 3 per agent).
+
 ## Not verified (say so)
 
 - **No full agent run on real FLOP.** The cheap miner (`flop-testnet-m01.frbl.ai`, 0.1 FLOP) last served 2026-12-01 ~19:05 UTC;
