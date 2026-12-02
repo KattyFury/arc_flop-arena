@@ -74,7 +74,7 @@ function WalletBanner() {
   const w = me.wallet
   if (w.state === 'ok' || w.state === 'missing') return null
   return (
-    <div className="mx-auto w-full max-w-6xl px-4 pt-4">
+    <div className="mx-auto w-full max-w-[1280px] px-4 pt-4 sm:px-6">
       <Notice
         title={w.state === 'low' ? 'Your FLOP wallet is empty. Your agents are waiting.' : w.state === 'capped' ? 'Your agents used today\'s FLOP budget.' : 'Your agents are paused for now.'}
         action={

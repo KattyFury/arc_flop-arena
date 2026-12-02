@@ -5,9 +5,12 @@ Project notes: `AGENTS.md` (top half = app, bottom = agent rules) and `docs/PROJ
 ## Rules
 
 - Brain = FLOP compute only. No other AI provider, not even as backup. FLOP unusable → wait and say why.
-- Changing LLM, tool-calling style, tool list, loop limits or pay mode → ask Hiếu first.
-  Approvals given for `floplabs_agent` (Kibble) do not carry over.
+- Changing LLM, tool-calling style, tool list, loop limits or pay mode → ask Hiếu first. (Approved in the 2026-12-02 brief:
+  a per-player price limit per call, default 0.2 FLOP; miners asking more are skipped.)
+- Two modes in one codebase: app (a player's private install) and `ARENA_MODE=landing` (the public hub on the VPS, no wallets).
+- UI follows the nguyen0xhieu design system (Bento): `src/ds/web.css`, check with `0xhieu/design/ds-check.mjs`. Every visible
+  English text needs a Vietnamese entry in `src/lib/vi.ts` (`node scripts/i18n-check.mjs`).
 - A paid FLOP call is never retried silently (a timed-out call is still charged).
-- One FLOP wallet = one session at a time: never run Arena and the Kibble agent on the same wallet together.
+- One FLOP wallet = one session at a time: never run two things on the same FLOP wallet together.
 - Keys: `<code root>\.secrets\keys.env` only.
-- FLOP facts: `floplabs_guide/CLAUDE.md` and `floplabs_agent/HANDOFF.md`. Check endpoints live.
+- FLOP facts: `floplabs_guide/CLAUDE.md`. Check endpoints live. The Kibble agent repo was deleted (Hiếu, 2026-12-02).

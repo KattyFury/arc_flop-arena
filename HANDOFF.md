@@ -1,48 +1,50 @@
 # HANDOFF: arc_flop-arena
 
-Updated 2026-12-02 (evening).
+Updated 2026-12-02. Product brief (Hiếu, 2026-12-02): `docs/SPEC-PHONG-VAN.vi.md` was the interview; the answer is the
+"BẢN MÔ TẢ SẢN PHẨM" Hiếu pasted (kept in the chat, summary below).
 
-## State
+## What the product is
 
-- Live: https://arena.0xhieu.xyz (Cloudflare proxy, A record → VPS; old sslip.io URL stops working) (VPS `/opt/flop-arena`, compose: app + caddy). Redeploy: `node deploy/deploy.mjs`.
-  Other VPS containers (trading-bot, val-price-bot) untouched.
-- Built: per-player FLOP wallets (faucet auto-refill, manual top-up, pause/resume, backup/import), paid direct sessions,
-  practice mode, daily cap + pacing, free miner check, miner failover, escrow recovery, production server, Docker.
-- Passed offline: `test:math`, `forge test` 49/49, `test:e2e` (mock miner, production server), `scripts/miner-check-test.ts`.
-- **Real model calls that worked: 2** (12-02 ~19:00 UTC, miner `flop-testnet-m01.frbl.ai`, 0.110 FLOP each, 264-350 s each).
-  The first returned a correct answer. The second ran the self-test's first question and the model's reply was
-  judged wrong (reply not logged at the time; logging added since). **No full agent run has finished yet.**
-- **Since ~19:05 UTC that miner acknowledges nobody** (explorer: no new settled session from any buyer). Every later
-  attempt (6) failed with "miner acknowledgement timed out". Not an app bug. The SDK refunds the escrow itself:
-  each failed attempt costs only ~0.036 FLOP in fees. The app retries a provably-unpaid call once, then pauses all agents
-  for 30 min, 1 h, 2 h ... 6 h. It also re-checks the miner for free before every payment and switches to another
-  miner that offers 0.1 FLOP when one appears (none today).
-- Wallet (Hiếu's, test runs only): 5.690 → ~5.0 FLOP over all tests, of which two successful calls 0.22 and the rest
-  fees and timeouts. A watcher (scratchpad) polls the explorer and reruns `scripts/flop-proof.ts` when the miner serves again.
-- **Cost per question: not measured.** One successful call = 0.110 FLOP (0.1 escrow + 0.0085 fee). A problem takes ~2-4 calls.
+A toolkit for non-coders: install your own private Arena (Docker, one command), create an agent, let it burn testnet FLOP
+for vouchers. Hiếu hosts only the public hub at https://arena.0xhieu.xyz (`ARENA_MODE=landing`: home, install guide EN/VI,
+install scripts, miner status, anonymous counters, certificate service). No player wallets or keys on the VPS.
 
-## What was learned about FLOP (12-02)
+## Built and tested on the PC (2026-12-02)
 
-- Direct session needs: force-open tx, the miner's on-chain acknowledgement (can take minutes or never come), then HTTP.
-  A miner that stops acknowledging leaves the SDK waiting ~12 min, then it refunds. A call takes 4-6 min when it works.
-- Miners advertise a minimum escrow in their signed offers (`https://flopmesh.com/api/session-offers`). Most ask
-  3.5 FLOP and answer HTTP 402 `escrow_below_miner_minimum` to our 0.1. Only `frbl.ai` (offer minimum ~0) took 0.1.
-- Failed calls from the SDK surface only after the refund wait: use the `[miner]` log lines to see the real stage.
-- Faucet: 10 FLOP/wallet/24h, refill needs spend, 3 claims per IP per day. Not our problem: each player runs their own
-  instance (own VPS/docker) with their own wallet and their own faucet claims. We ship the tool, not the FLOP.
-- Public RPC `testnet.flop.network` is slow (~6 s/request) and had a short outage on 12-02.
+- Install: `public/install.sh`, `public/install.ps1`, `public/docker-compose.install.yml` (builds from this public repo).
+- App mode: wallet with price limit per call (default 0.2, miners asking more are skipped), burned total, settled
+  sessions (explorer), Telegram (control + notices + daily report + faucet-refused notice), API keys + `public/agent-guide.md`
+  (keys cannot export/import the wallet, create keys or change Telegram), certificates through the hub, EN/VI UI, Bento
+  design (`src/ds/web.css`, ds-check clean except the shell shadow the DS itself specifies).
+- Hub mode: `server/hub.ts` (network status 3-state, counters, `/api/cert/claim`).
+- Certificate: `MathCertificate` deployed on Arc Testnet `0x75027bb9976bb4f800e990e6b104dca46c61a9d8`, thresholds 10/25/100.
+  Hub verifier key = `FLOP_ARENA_VERIFIER_KEY` in keys.env (needs test USDC; Circle faucet API with `CIRCLE_TEST_API_KEY` works).
+- Tests (all pass): `bun run test:math`, `forge test` (49), e2e offline incl. a real certificate through a local hub
+  (`E2E_HUB_URL`), `test:hub --chain` (real certificate on Arc Testnet), `test:tg`, `miner-check-test`, `test:i18n`,
+  headless-Chrome sign-in with a stand-in wallet, ds-check on landing and app pages.
+
+## Not verified (say so)
+
+- **No full agent run on real FLOP.** The cheap miner (`flop-testnet-m01.frbl.ai`, 0.1 FLOP) last served 2026-12-01 ~19:05 UTC;
+  every later attempt failed unpaid. Other miners ask 3.5 FLOP (needs a price limit ≥ 3.6). Cost per question: unknown
+  (one call = 0.1085 FLOP, a problem needs ~2-4 calls).
+- Docker install scripts: no Docker on the PC. Tested on the VPS only (see below if noted).
+- Faucet: allows 3 claims per IP per day; each player uses their own.
+
+## Decisions made by Claude (Hiếu reviews)
+
+20 installs target, 10 solves for Bronze, 0.2 FLOP default price limit, keys cannot move FLOP out, no central admin
+(first wallet of each install is its admin), hub is the certificate verifier (re-checks answers from seeds; it proves
+answers, not who computed them).
+
+## Open points for Hiếu
+
+- Repo is public (secret scan of all history: no keys; an old HANDOFF revision mentions the VPS IP sslip URL).
+- The VPS store still holds the old multi-user data (your account, test agent). The hub ignores it. Your Telegram bot
+  `@nguyen0xhieu_flop_bot` had its webhook deleted; connect it in your own install.
+- `scripts/compass-deploy.ts` (Arc Studio leftover) still fails typecheck/lint.
 
 ## Next
 
-- When a cheap miner serves again: `scripts/flop-proof.ts` (real FLOP, cap 2). If it passes, create an agent on the live site.
-- Scripts that spend real FLOP: `flop-proof.ts` (full agent), `flop-onecall.ts` (one call, no early cut-off),
-  `flop-recover.ts <channel id>` (take back escrow of a stuck channel after its ~20 min limit).
-- Admin: the FIRST wallet to sign in on the live site becomes admin (or set `FLOP_ARENA_ADMIN_ADDRESSES` in keys.env,
-  redeploy). `FLOP_ARENA_APP_SECRET` (keys.env) opens every player wallet on the VPS: never lose or change it.
-
-## Limits of the design
-
-- Reliability depends on one third-party miner. Higher-escrow miners (3.5 FLOP/call) are live but 35x the cost per call.
-- Certificates off: Arc Studio's verifier key is not here; needs a new contract + funded verifier.
-- Repo is private, so others cannot self-host until Hiếu makes it public.
-- `typecheck`/lint still fail in Arc Studio script `scripts/compass-deploy.ts`; older lint errors in `server/`.
+- When a cheap miner serves again: `bun run scripts/flop-proof.ts` (real FLOP, cap 2), measure cost per question, record here.
+- Deploy: `cd deploy && node deploy.mjs` (commit first: it ships `git archive HEAD`).
