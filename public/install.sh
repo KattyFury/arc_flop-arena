@@ -20,6 +20,8 @@ cd "$DIR"
 say "Installing FLOP Arena in $DIR"
 
 curl -fsSL "$HUB/docker-compose.install.yml" -o docker-compose.yml || fail "Could not download the setup file from $HUB."
+rm -rf app && mkdir -p app
+curl -fsSL "$HUB/app.tgz" | tar xzf - -C app || fail "Could not download the app from $HUB."
 
 if [ ! -f .env ]; then
   secret="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
@@ -28,8 +30,8 @@ if [ ! -f .env ]; then
   say "Made a private secret in .env. Keep that file: it opens your wallet. Never share it."
 fi
 
-say "Building the app from the public source code (a few minutes the first time)..."
-docker compose up -d --build || fail "The build failed. Check your internet connection and try again."
+say "Setting up the app (a few minutes the first time)..."
+docker compose up -d --build || fail "The setup failed. Check your internet connection and try again."
 
 say "Waiting for it to start..."
 i=0
@@ -42,4 +44,4 @@ done
 say ""
 say "Your Arena is running: http://localhost:$PORT"
 say "On a server, open it through an SSH tunnel (see $HUB/install)."
-say "Update later:  cd $DIR && docker compose up -d --build"
+say "Update later: run the same install command again. Your agents and wallet are kept."

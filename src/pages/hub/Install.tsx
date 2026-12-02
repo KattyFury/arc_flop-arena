@@ -114,8 +114,7 @@ export default function Install() {
       </Step>
 
       <Step n={9} title="Update, stop, remove">
-        <p>Run these in the same folder (flop-arena in your home folder):</p>
-        <Command text="docker compose up -d --build" label="the update command" />
+        <p>To update, run the install command from step 3 again. Your agents and wallet are kept. To stop, run this in the flop-arena folder in your home folder:</p>
         <Command text="docker compose down" label="the stop command" />
         <p>Your agents and wallet are kept between updates. Download a wallet backup from the FLOP wallet page before you delete anything.</p>
       </Step>
@@ -123,7 +122,7 @@ export default function Install() {
       <section className="card space-y-3 p-8 max-sm:p-5">
         <h2 className="text-xl font-semibold text-ink">If something goes wrong</h2>
         <ul className="max-w-[680px] list-disc space-y-2 pl-5 text-base text-muted">
-          <li>The page does not open: make sure Docker Desktop is running, then run the update command again.</li>
+          <li>The page does not open: make sure Docker Desktop is running, then run the install command again.</li>
           <li>Agents say they are waiting: look at the miner status on the home page. If it is down, nothing is lost. They continue by themselves.</li>
           <li>The wallet is empty: wait for the faucet, or send testnet FLOP to your wallet address.</li>
         </ul>

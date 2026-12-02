@@ -19,6 +19,12 @@ Set-Location $Dir
 Write-Host "Installing FLOP Arena in $Dir"
 
 Invoke-WebRequest -UseBasicParsing "$Hub/docker-compose.install.yml" -OutFile 'docker-compose.yml'
+if (Test-Path 'app') { Remove-Item -Recurse -Force 'app' }
+New-Item -ItemType Directory -Force -Path 'app' | Out-Null
+Invoke-WebRequest -UseBasicParsing "$Hub/app.tgz" -OutFile 'app.tgz'
+tar -xzf 'app.tgz' -C 'app'
+if ($LASTEXITCODE -ne 0) { Stop-Here "Could not unpack the app. Check your internet connection and try again."; return }
+Remove-Item 'app.tgz'
 
 if (-not (Test-Path '.env')) {
   $bytes = New-Object byte[] 32
@@ -28,9 +34,9 @@ if (-not (Test-Path '.env')) {
   Write-Host 'Made a private secret in .env. Keep that file: it opens your wallet. Never share it.'
 }
 
-Write-Host 'Building the app from the public source code (a few minutes the first time)...'
+Write-Host 'Setting up the app (a few minutes the first time)...'
 docker compose up -d --build
-if ($LASTEXITCODE -ne 0) { Stop-Here 'The build failed. Check your internet connection and try again.'; return }
+if ($LASTEXITCODE -ne 0) { Stop-Here 'The setup failed. Check your internet connection and try again.'; return }
 
 Write-Host 'Waiting for it to start...'
 $ok = $false
@@ -41,5 +47,5 @@ if (-not $ok) { Stop-Here "It did not start in time. Run 'docker compose logs' i
 
 Write-Host ''
 Write-Host "Your Arena is running: http://localhost:$Port" -ForegroundColor Green
-Write-Host "Update later:  cd $Dir; docker compose up -d --build"
+Write-Host 'Update later: run the same install command again. Your agents and wallet are kept.'
 Start-Process "http://localhost:$Port"

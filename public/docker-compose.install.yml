@@ -2,8 +2,10 @@
 name: flop-arena
 services:
   app:
-    # Built on your machine from the public source code (the first build takes a few minutes).
-    build: https://github.com/KattyFury/arc_flop-arena.git#main
+    # ./app is the ready-made bundle the installer downloads from arena.0xhieu.xyz (only production packages are installed).
+    build:
+      context: ./app
+      dockerfile: Dockerfile.deploy
     image: flop-arena:local
     restart: unless-stopped
     ports:
