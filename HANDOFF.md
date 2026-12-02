@@ -28,7 +28,8 @@ Updated 2026-12-02 (evening).
 - Miners advertise a minimum escrow in their signed offers (`https://flopmesh.com/api/session-offers`). Most ask
   3.5 FLOP and answer HTTP 402 `escrow_below_miner_minimum` to our 0.1. Only `frbl.ai` (offer minimum ~0) took 0.1.
 - Failed calls from the SDK surface only after the refund wait: use the `[miner]` log lines to see the real stage.
-- Faucet: 10 FLOP/wallet/24h, refill needs spend, **3 claims per IP per day**: one VPS cannot auto-fill many players.
+- Faucet: 10 FLOP/wallet/24h, refill needs spend, 3 claims per IP per day. Not our problem: each player runs their own
+  instance (own VPS/docker) with their own wallet and their own faucet claims. We ship the tool, not the FLOP.
 - Public RPC `testnet.flop.network` is slow (~6 s/request) and had a short outage on 12-02.
 
 ## Next
