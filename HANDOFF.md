@@ -20,7 +20,7 @@ solves, Arc Testnet). I first built it as an installer toolkit with a landing pa
 - Install: `public/install.sh`, `public/install.ps1`, `public/docker-compose.install.yml` (builds from this public repo).
 - App mode: wallet with price limit per call (default 0.2, miners asking more are skipped), burned total, settled
   sessions (explorer), Telegram (control + notices + daily report + faucet-refused notice), API keys + `public/agent-guide.md`
-  (keys cannot export/import the wallet, create keys or change Telegram), certificates through the hub, EN/VI UI, Bento
+  (keys cannot export/import the wallet, create keys or change Telegram), connects to the platform with a key (Settings → Platform), EN/VI UI, Bento
   design (`src/ds/web.css`, ds-check clean except the shell shadow the DS itself specifies).
 - Platform: `server/hub.ts` (routing, allow-list of app handlers), `server/platform.ts` (register, open problems, submit),
   `server/cert-chain.ts` (mint), `server/platform-client.ts` (an install talking to the platform).
@@ -36,8 +36,10 @@ solves, Arc Testnet). I first built it as an installer toolkit with a landing pa
 - **No full agent run on real FLOP.** The cheap miner (`flop-testnet-m01.frbl.ai`, 0.1 FLOP) last served 2026-12-01 ~19:05 UTC;
   every later attempt failed unpaid. Other miners ask 3.5 FLOP (needs a price limit ≥ 3.6). Cost per question: unknown
   (one call = 0.1085 FLOP, a problem needs ~2-4 calls).
-- `install.sh` was run once on the VPS (Linux, port 8788): downloaded `/app.tgz`, built, started, health OK. `install.ps1` (Windows)
-  was NOT run (no Docker on the PC).
+- `install.sh` was run once on the VPS (Linux, port 8788) before the platform rework: downloaded `/app.tgz`, built, started,
+  health OK. Not rerun since. `install.ps1` (Windows) was NOT run (no Docker on the PC).
+- Gold NFT not minted for real (Bronze and Silver were, by `platform-test --chain`).
+- Production platform was only read (no test agents registered there). Its first sign-in is admin only for `ADMIN_ADDRESSES` (your 0x68a1…).
 - Careful: the installer uses compose project `flop-arena`, the same name as the hub on the VPS. My test replaced the hub
   container and `down -v` deleted the hub data volume (counters were empty; the old multi-user store held only my test
   accounts and agents). Hub redeployed. Never run the installer on the VPS again without a different `FLOP_ARENA_DIR` AND project name.
@@ -45,12 +47,13 @@ solves, Arc Testnet). I first built it as an installer toolkit with a landing pa
 
 ## Decisions made by Claude (Hiếu reviews)
 
-20 installs target, 10 solves for Bronze, 0.2 FLOP default price limit, keys cannot move FLOP out, no central admin
-(first wallet of each install is its admin), hub is the certificate verifier (re-checks answers from seeds; it proves
-answers, not who computed them).
+20 installs target, tiers 10/25/100 (contract thresholds), 0.2 FLOP default price limit, keys cannot move FLOP out,
+an agent = an address (one NFT per address, so one agent per address), 3 attempts per problem and one answer per 2 s per
+agent. The platform knows every key, so verification is exact; it proves answers are right, not who computed them.
 
 ## Open points for Hiếu
 
+- Production platform data starts empty (the old volume is gone). Rounds: 12 problems/day, 24 h, keys revealed at close.
 - Repo is public (secret scan of all history: no keys; an old HANDOFF revision mentions the VPS IP sslip URL).
 - The old multi-user data on the VPS (your test account and agents) is gone with the volume. Your Telegram bot
   `@nguyen0xhieu_flop_bot` had its webhook deleted; connect it in your own install.
