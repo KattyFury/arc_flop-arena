@@ -17,6 +17,8 @@ check('internal addresses are refused', ['http://a.com', 'https://localhost', 'h
 check('public https is accepted', publicEndpoint('https://flop-testnet-m01.frbl.ai/path') === 'https://flop-testnet-m01.frbl.ai')
 const offer = (minEscrow: string, modelHash = '0x2dc476dabd39fb86d216e04f3c50313a22fa9e5bfa65f8e236557c30ddfaba55') => ({ endpoint: 'https://m.example.com', offer: { miner: '5E7kqJ6wFEMJpxLwzDDsm2otMaJqL747QtsKgYds8tZtxB6a', modelHash, minEscrow } })
 check('cheap offer for our model is used', usableOffers([offer('20000000000')], 0.1).length === 1)
+check('a miner silent for 10 hours with one abandoned job is not serving', !judgeMiner([{ status: 'settled', statusBlockNumber: 1000, openedBlock: 900 }, { status: 'open', statusBlockNumber: 5000, openedBlock: 5000 }] as never, 40_000).ok)
+check('a miner silent for 10 hours with no abandoned job is not condemned', judgeMiner([{ status: 'settled', statusBlockNumber: 1000, openedBlock: 900 }] as never, 40_000).ok)
 check('expensive offer is ignored', usableOffers([offer('3500000000000000000')], 0.1).length === 0)
 check('expensive offer is used when the price limit allows it', usableOffers([offer('3500000000000000000')], 3.6)[0]?.escrowFlop === 3.5)
 check('cheap offer still pays the standard 0.1', usableOffers([offer('20000000000')], 0.2)[0]?.escrowFlop === 0.1)

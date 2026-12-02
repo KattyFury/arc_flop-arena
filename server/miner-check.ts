@@ -10,6 +10,7 @@ const explorer = () => (env('FLOP_EXPLORER') || NETWORK.flopExplorer).replace(/\
 const STALE_BLOCKS = 1500
 /** This many abandoned sessions since the last settled one means the miner is not serving. */
 const STUCK_LIMIT = 3
+const SILENT_BLOCKS = 30_000
 
 export interface Channel {
   status: string
@@ -20,7 +21,9 @@ export interface Channel {
 export function judgeMiner(channels: Channel[], head: number): { ok: boolean; reason: string } {
   const lastSettled = channels.reduce((m, c) => (c.status === 'settled' ? Math.max(m, c.statusBlockNumber) : m), 0)
   const stuck = channels.filter((c) => c.status !== 'settled' && c.openedBlock > lastSettled && head - c.openedBlock > STALE_BLOCKS).length
-  if (stuck < STUCK_LIMIT) return { ok: true, reason: '' }
+  // Silent for about 10 hours (about 3000 blocks an hour) with even one abandoned job also counts as not serving.
+  const silent = lastSettled > 0 && head - lastSettled > SILENT_BLOCKS
+  if (stuck < STUCK_LIMIT && !(silent && stuck >= 1)) return { ok: true, reason: '' }
   const since = lastSettled ? `since block ${lastSettled} (about ${Math.round((head - lastSettled) / 3000)}h ago)` : 'in its recent history'
   return { ok: false, reason: `The miner has not completed a session ${since} and left ${stuck} unfinished. Nothing was spent.` }
 }
