@@ -6,7 +6,9 @@
 name: flop-arena
 services:
   app:
-    build: .
+    build:
+      context: .
+      dockerfile: ${ARENA_DOCKERFILE:-Dockerfile}
     restart: unless-stopped
     ports:
       - "127.0.0.1:${ARENA_PORT:-8787}:8787"

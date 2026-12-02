@@ -49,11 +49,15 @@ c.on('ready', async () => {
     const domain = keys.FLOP_ARENA_DOMAIN || `${keys.VPS_HOST.replace(/\./g, '-')}.sslip.io`
     await run(`mkdir -p ${DIR} && chmod 700 ${DIR}`)
     await run(`tar xzf - -C ${DIR}`, execFileSync('git', ['archive', '--format=tar.gz', 'HEAD'], { cwd: ROOT, maxBuffer: 1 << 28 }))
+    // The web app is built here (the VPS is small); dist/ is shipped next to the code.
+    execFileSync('npm', ['run', 'build'], { cwd: ROOT, stdio: 'ignore', shell: true })
+    await run(`tar xzf - -C ${DIR}`, execFileSync('tar', ['czf', '-', 'dist'], { cwd: ROOT, maxBuffer: 1 << 28 }))
     console.log('✓ code')
     // The VPS serves only the public hub: landing page, install scripts, counters, certificate service.
     if (!keys.FLOP_ARENA_VERIFIER_KEY) throw new Error('FLOP_ARENA_VERIFIER_KEY is missing in keys.env (the hub needs it to write certificates)')
     await run(`cat > ${DIR}/.env && chmod 600 ${DIR}/.env`,
       `ARENA_MODE=landing
+ARENA_DOCKERFILE=Dockerfile.deploy
 APP_SECRET=${keys.FLOP_ARENA_APP_SECRET}
 HUB_VERIFIER_KEY=${keys.FLOP_ARENA_VERIFIER_KEY}
 TRUST_PROXY=${keys.FLOP_ARENA_TRUST_PROXY ?? 1}
@@ -74,4 +78,4 @@ PUBLIC_URL=https://${domain}
     console.error('SSH:', e.message)
     process.exit(1)
   })
-  .connect({ host: keys.VPS_HOST, port: Number(keys.VPS_PORT) || 22, username: keys.VPS_USER, password: keys.VPS_PASSWORD, readyTimeout: 20000 })
+  .connect({ host: keys.VPS_HOST, port: Number(keys.VPS_PORT) || 22, username: keys.VPS_USER, password: keys.VPS_PASSWORD, readyTimeout: Number(process.env.SSH_TIMEOUT) || 20000 })

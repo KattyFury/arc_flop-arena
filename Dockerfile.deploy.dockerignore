@@ -1,0 +1,12 @@
+.git
+node_modules
+.env
+.env.*
+.data
+.circle
+recovery_file*
+*.pem
+contracts/out
+contracts/cache
+cache
+lib
