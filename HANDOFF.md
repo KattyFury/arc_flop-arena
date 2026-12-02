@@ -4,7 +4,7 @@ Updated 2026-12-02 (evening).
 
 ## State
 
-- Live: https://103-90-224-64.sslip.io (VPS `/opt/flop-arena`, compose: app + caddy). Redeploy: `node deploy/deploy.mjs`.
+- Live: https://arena.0xhieu.xyz (Cloudflare proxy, A record → VPS; old sslip.io URL stops working) (VPS `/opt/flop-arena`, compose: app + caddy). Redeploy: `node deploy/deploy.mjs`.
   Other VPS containers (trading-bot, val-price-bot) untouched.
 - Built: per-player FLOP wallets (faucet auto-refill, manual top-up, pause/resume, backup/import), paid direct sessions,
   practice mode, daily cap + pacing, free miner check, miner failover, escrow recovery, production server, Docker.

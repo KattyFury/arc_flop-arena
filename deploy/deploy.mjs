@@ -51,7 +51,7 @@ c.on('ready', async () => {
     await run(`tar xzf - -C ${DIR}`, execFileSync('git', ['archive', '--format=tar.gz', 'HEAD'], { cwd: ROOT, maxBuffer: 1 << 28 }))
     console.log('✓ code')
     await run(`cat > ${DIR}/.env && chmod 600 ${DIR}/.env`,
-      `APP_SECRET=${keys.FLOP_ARENA_APP_SECRET}\nADMIN_ADDRESSES=${keys.FLOP_ARENA_ADMIN_ADDRESSES ?? ''}\nTRUST_PROXY=1\nDOMAIN=${domain}\n`)
+      `APP_SECRET=${keys.FLOP_ARENA_APP_SECRET}\nADMIN_ADDRESSES=${keys.FLOP_ARENA_ADMIN_ADDRESSES ?? ''}\nTRUST_PROXY=${keys.FLOP_ARENA_TRUST_PROXY ?? 1}\nDOMAIN=${domain}\n`)
     console.log('✓ .env')
     await run(`${compose} up -d --build 2>&1 | tail -15 && sleep 20 && docker compose ps && docker compose logs --tail 8 app 2>&1`)
     console.log(`✓ https://${domain}`)
