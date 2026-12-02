@@ -10,3 +10,6 @@ recovery_file*
 contracts/out
 contracts/cache
 cache
+
+# built by floplans_chat (bun run build:claim), served at /claim.mjs, not committed
+public/claim.mjs

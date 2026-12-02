@@ -52,7 +52,7 @@ c.on('ready', async () => {
     // The web app is built here (the VPS is small); dist/ is shipped next to the code.
     execFileSync('npm', ['run', 'build'], { cwd: ROOT, stdio: 'ignore', shell: true })
     // The installers download this ready-made bundle (served at /app.tgz), so players never build the web app.
-    execFileSync('tar', ['czf', '.app.tgz', 'dist', 'server', 'src', 'package.json', 'bun.lock', 'tsconfig.json', 'Dockerfile.deploy', 'Dockerfile.deploy.dockerignore'], { cwd: ROOT })
+    execFileSync('tar', ['czf', '.app.tgz', '--exclude=dist/claim.mjs', 'dist', 'server', 'src', 'package.json', 'bun.lock', 'tsconfig.json', 'Dockerfile.deploy', 'Dockerfile.deploy.dockerignore'], { cwd: ROOT })
     fs.renameSync(path.join(ROOT, '.app.tgz'), path.join(ROOT, 'dist', 'app.tgz'))
     await run(`tar xzf - -C ${DIR}`, execFileSync('tar', ['czf', '-', 'dist'], { cwd: ROOT, maxBuffer: 1 << 28 }))
     console.log('✓ code')
