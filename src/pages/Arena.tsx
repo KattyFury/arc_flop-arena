@@ -77,7 +77,7 @@ function Hero() {
   )
 }
 
-function RoundSummary() {
+export function RoundSummary() {
   const { data: arena } = useArena()
   const { data: cfg } = useConfig()
   const { data: mine } = useMyAgents()
@@ -122,7 +122,7 @@ function RoundSummary() {
   )
 }
 
-function Board() {
+export function Board() {
   const { data: arena, isLoading } = useArena()
   const { data: mine } = useMyAgents()
   if (isLoading) return <div className="space-y-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-40" />)}</div>
@@ -137,7 +137,7 @@ function Board() {
   )
 }
 
-function History() {
+export function History() {
   const { data } = useArenaHistory()
   if (!data?.history.length) return null
   return (

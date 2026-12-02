@@ -46,7 +46,7 @@ export async function verifyChallenge(address: string, message: string, signatur
     d.users[addr] = { address: addr, createdAt: now() }
   }
   // First account on a fresh deployment becomes the admin (can be changed with ADMIN_ADDRESSES).
-  if (firstUser && d.settings.admins.length === 0) d.settings.admins.push(addr)
+  if (firstUser && d.settings.admins.length === 0 && !env('ADMIN_ADDRESSES')) d.settings.admins.push(addr)
   const token = randomHex(32)
   d.sessions[token] = { address: addr, exp: now() + SESSION_TTL }
   for (const [k, v] of Object.entries(d.sessions)) if (v.exp < now()) delete d.sessions[k]

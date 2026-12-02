@@ -6,6 +6,7 @@ import { processPending } from './certificates'
 import { createEoaWallet } from './wallets'
 import { dailyReports, notifyFaucetBlocked } from './notify'
 import { sendTelemetry } from './telemetry'
+import { platformInUse, registerAgents, syncProblems } from './platform-client'
 import { getAspect } from './aspects/math'
 import type { Difficulty } from './aspects/types'
 import { claimRefill, ensureWallet, paceWaitSeconds, recoverEscrow, refreshBalance, walletState } from './flop'
@@ -20,11 +21,12 @@ const MAX_INFRA_FAILURES = 3
 const BALANCE_REFRESH_MS = 5 * 60_000
 const KEEP_UNSCORED_RUNS = 100
 
-const state = singleton('scheduler', () => ({ timer: null as ReturnType<typeof setInterval> | null, recovered: false, ticking: false, refilling: false, checking: false, lastRecovery: 0 }))
+const state = singleton('scheduler', () => ({ timer: null as ReturnType<typeof setInterval> | null, recovered: false, ticking: false, refilling: false, checking: false, platform: false, lastRecovery: 0 }))
 
 function ensureDailyBatch() {
   const d = db()
   const today = new Date().toISOString().slice(0, 10)
+  if (platformInUse()) return // the platform posts the rounds
   const hasOpen = Object.values(d.batches).some((b) => b.closesAt > now())
   if (d.settings.lastBatchDay !== today && !hasOpen) postBatch()
   else if (!Object.keys(d.batches).length) postBatch()
@@ -66,7 +68,10 @@ function autoplay() {
     if (busyOwners.has(a.owner)) continue
     const wallet = d.users[a.owner]?.flop
     if (!wallet || walletState(a.owner).state !== 'ok' || paceWaitSeconds(wallet) > 0) continue
+    const connected = Boolean(d.users[a.owner]?.hub)
+    if (connected && !a.hubAgentId) continue
     const next = openProblems.find((p) => {
+      if (connected !== Boolean(p.remote)) return false
       const k = `${a.id}|${p.id}`
       if (solved.has(k)) return false
       if ((attempts.get(k) ?? 0) >= MAX_ATTEMPTS_PER_PROBLEM) return false
@@ -153,7 +158,7 @@ async function refill() {
   }
 }
 
-function background(flag: 'checking' | 'refilling', job: () => Promise<void>) {
+function background(flag: 'checking' | 'refilling' | 'platform', job: () => Promise<void>) {
   if (state[flag]) return
   state[flag] = true
   void job()
@@ -176,6 +181,10 @@ export async function tick() {
     await repairWallets()
     background('checking', checkWallets)
     background('refilling', refill)
+    background('platform', async () => {
+      await syncProblems()
+      await registerAgents()
+    })
     void sendTelemetry()
     void dailyReports()
     pruneRuns()
@@ -184,6 +193,22 @@ export async function tick() {
   } finally {
     state.ticking = false
   }
+}
+
+/** The platform only posts rounds, reveals their keys and mints certificates. */
+export async function hubTick() {
+  try {
+    revealClosed()
+    ensureDailyBatch()
+    await processPending()
+  } catch (e) {
+    console.error('[hub] tick failed:', (e as Error).message)
+  }
+}
+
+export function startHubScheduler() {
+  setInterval(() => void hubTick(), 20_000)
+  setTimeout(() => void hubTick(), 1500)
 }
 
 let kickTimer: ReturnType<typeof setTimeout> | undefined

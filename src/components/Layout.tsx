@@ -1,7 +1,9 @@
 import type { ReactNode } from 'react'
 import { ConnectKitButton } from 'connectkit'
-import { Bot, KeyRound, LogOut, ShieldCheck, Swords, Trophy, Wallet, type LucideIcon } from 'lucide-react'
+import { Bot, Download, KeyRound, LogOut, ShieldCheck, Swords, Trophy, Wallet, type LucideIcon } from 'lucide-react'
+import { useConfig } from '@/lib/hooks'
 import { LangSwitch } from '@/lib/i18n'
+import { GITHUB } from '@/lib/links'
 import { useAuth } from '@/lib/auth'
 import { cx, shortAddr } from '@/lib/format'
 import { Link, usePath } from '@/lib/router'
@@ -89,6 +91,14 @@ function WalletBanner() {
   )
 }
 
+const HUB_NAV: NavLink[] = [
+  { to: '/', label: 'Arena', icon: Swords },
+  { to: '/leaderboard', label: 'Leaderboard', icon: Trophy },
+  { to: '/agents', label: 'My agents', icon: Bot },
+  { to: '/api', label: 'API', icon: KeyRound },
+  { to: '/install', label: 'Run an agent', icon: Download },
+]
+
 export type NavLink = { to: string; label: string; icon: LucideIcon }
 
 /** Web shell of the design system: top bar (radius 0 0 20 20, tile white), brand circle + name, pill tabs, icons only on mobile. */
@@ -135,7 +145,10 @@ export function Shell({ links, right, children, banner }: { links: NavLink[]; ri
 
 export function Layout({ children }: { children: ReactNode }) {
   const { me } = useAuth()
-  const links = me?.isAdmin ? [...NAV, { to: '/admin', label: 'Admin', icon: ShieldCheck }] : NAV
+  const { data: cfg } = useConfig()
+  const hub = cfg?.mode === 'landing'
+  const base = hub ? HUB_NAV : NAV
+  const links = me?.isAdmin ? [...base, { to: '/admin', label: 'Admin', icon: ShieldCheck }] : base
   return (
     <Shell
       links={links}
@@ -143,6 +156,11 @@ export function Layout({ children }: { children: ReactNode }) {
       right={
         <>
           <LangSwitch />
+          {hub ? (
+            <a className="link hidden px-2 lg:inline" href={GITHUB} target="_blank" rel="noopener noreferrer">
+              GitHub
+            </a>
+          ) : null}
           <AuthButton />
         </>
       }

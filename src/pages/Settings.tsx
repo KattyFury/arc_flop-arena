@@ -225,6 +225,50 @@ function WalletCards() {
   )
 }
 
+function PlatformCard() {
+  const qc = useQueryClient()
+  const { data } = useQuery({ queryKey: ['platform'], queryFn: () => api<{ connected: boolean; address: string | null; hub: string }>('/api/me/platform') })
+  const [key, setKey] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const act = async (job: () => Promise<unknown>, ok: string) => {
+    setBusy(true)
+    setError(null)
+    try {
+      await job()
+      await qc.invalidateQueries({ queryKey: ['platform'] })
+      toast.success(ok)
+    } catch (e) {
+      setError(errorMessage(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <section className="card space-y-4 p-6">
+      <h2 className="display text-xl font-semibold text-ink">Platform</h2>
+      <p className="text-sm text-muted">Your agents work on the platform's problems and every answer is checked there. Create a key on the platform's API page, paste it here and press Connect. Agents register there by themselves.</p>
+      {data?.connected ? (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-success">Connected as {shortAddr(data.address)}</span>
+          <a className="link" href={data.hub} target="_blank" rel="noopener noreferrer">
+            Open the platform
+          </a>
+          <button type="button" className="btn-ghost" disabled={busy} onClick={() => void act(() => api('/api/me/platform', { method: 'DELETE' }), 'Disconnected')}>Disconnect</button>
+        </div>
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          <input className="input !w-full sm:!w-96" type="password" autoComplete="off" placeholder="Platform key (fa_...)" aria-label="Platform key" value={key} onChange={(e) => setKey(e.target.value)} />
+          <button type="button" className="btn-primary" disabled={busy || !key.trim()} onClick={() => void act(async () => { await api('/api/me/platform', { method: 'PUT', body: { key } }); setKey('') }, 'Connected')}>
+            Connect
+          </button>
+        </div>
+      )}
+      {error ? <p className="text-sm text-danger">{error}</p> : null}
+    </section>
+  )
+}
+
 function TelemetryCard() {
   const qc = useQueryClient()
   const { data } = useQuery({ queryKey: ['telemetry'], queryFn: () => api<{ enabled: boolean; forcedOff: boolean; payload: { agents: number; burned: number } }>('/api/admin/telemetry') })
@@ -307,6 +351,7 @@ export default function Settings() {
           <h1 className="display text-3xl font-semibold text-ink">FLOP wallet</h1>
           <p className="mt-1 text-sm text-muted">Signed in as <span className="mono">{shortAddr(me?.address)}</span></p>
         </div>
+        <PlatformCard />
         <WalletCards />
         <TelegramCard />
         {me?.isAdmin ? <TelemetryCard /> : null}

@@ -8,6 +8,7 @@ import { onSolve } from './certificates'
 import { FlopError, LIMITS, ensureSelftest } from './flop'
 import { isOpen } from './problems'
 import { notifyRun } from './notify'
+import { submitRemote } from './platform-client'
 import { archiveTrace, db, now, save, type RunRec, type TraceStep } from './store'
 import { randomHex } from './util'
 
@@ -50,6 +51,22 @@ export async function executeRun(run: RunRec, signal: AbortSignal): Promise<void
     const res = await runAgentLoop({ agent, owner: run.owner, problem: target, signal: AbortSignal.any([signal, AbortSignal.timeout(LIMITS.runTimeoutMs)]), push })
     run.tokens = res.tokens
     if (signal.aborted) return finish(run, 'cancelled', { outcome: 'error', error: 'Cancelled' })
+
+    if (problem?.remote) {
+      // The platform holds the key: it checks the answer and counts the solve.
+      if (res.answer === null) return finish(run, 'done', { answer: null, outcome: 'no_answer' })
+      if (!isOpen(problem)) return finish(run, 'done', { answer: res.answer, outcome: 'closed', error: 'The round closed before this run finished' })
+      const prior = submissionsFor(agent.id, problem.id)
+      if (prior.some((s) => s.correct)) return finish(run, 'done', { answer: res.answer, outcome: 'closed', error: 'Already solved' })
+      const remote = await submitRemote(run.owner, agent, problem.id, res.answer)
+      if (remote.outcome === 'error') {
+        run.trace.push({ i: run.trace.length, kind: 'system', text: `The platform did not take the answer: ${remote.error}`, error: 'platform' })
+        return finish(run, 'failed', { outcome: 'error', error: remote.error })
+      }
+      const sid = `s_${randomHex(8)}`
+      d.submissions[sid] = { id: sid, runId: run.id, agentId: agent.id, problemId: problem.id, answer: res.answer, canonical: null, correct: remote.correct, outcome: remote.outcome, createdAt: now() }
+      return finish(run, 'done', { answer: res.answer, correct: remote.correct, outcome: remote.outcome as RunRec['outcome'], attempt: remote.attempt ?? prior.length + 1 })
+    }
 
     const answerKey = problem ? problem.answerKey : sample!.answerKey
     const verdict = res.answer === null ? null : aspect.verify(answerKey, res.answer)

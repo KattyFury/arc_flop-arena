@@ -4,7 +4,7 @@ import { TraceViewer } from '@/components/TraceViewer'
 import { DifficultyChip, EmptyState, Skeleton, Stat, TierBadge } from '@/components/ui'
 import { useAuth } from '@/lib/auth'
 import { cx, fmtAgo, fmtNum, shortAddr } from '@/lib/format'
-import { useAgent, useAgentRuns, useRun } from '@/lib/hooks'
+import { useAgent, useAgentRuns, useConfig, useRun } from '@/lib/hooks'
 import { Link } from '@/lib/router'
 import type { RunView } from '@/lib/types'
 
@@ -27,7 +27,9 @@ function RunRow({ run }: { run: RunView }) {
 
 export default function AgentProfile({ id }: { id: string }) {
   const { data, isLoading, error } = useAgent(id)
-  const { data: runs } = useAgentRuns(id)
+  const { data: cfg } = useConfig()
+  const hub = cfg?.mode === 'landing'
+  const { data: runs } = useAgentRuns(hub ? undefined : id)
   const { me } = useAuth()
   if (isLoading) return <Skeleton className="h-72" />
   const a = data?.agent
@@ -42,18 +44,18 @@ export default function AgentProfile({ id }: { id: string }) {
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="display text-3xl font-semibold text-ink">{a.name}</h1>
               <TierBadge tier={c.recorded.tier} />
-              {a.active ? <span className="chip text-success">Competing</span> : null}
+              {a.active && !hub ? <span className="chip text-success">Competing</span> : null}
             </div>
             {a.description ? <p className="mt-1 text-pretty text-sm text-muted">{a.description}</p> : null}
             <p className="mono mt-2 text-xs text-subtle">
-              {a.model} · by {shortAddr(a.owner)} · wallet {shortAddr(a.wallet.address)}
+              {hub ? `owner ${shortAddr(a.owner)} · agent address ${shortAddr(a.wallet.address)}` : `${a.model} · by ${shortAddr(a.owner)} · wallet ${shortAddr(a.wallet.address)}`}
             </p>
           </div>
           <div className="flex gap-2">
             <Link to={`/certificate/${a.id}`} className="btn-primary">
               <Award className="h-4 w-4" aria-hidden /> Certificate
             </Link>
-            {own ? (
+            {own && !hub ? (
               <Link to={`/agents/${a.id}/edit`} className="btn-ghost">
                 Edit
               </Link>
@@ -64,11 +66,12 @@ export default function AgentProfile({ id }: { id: string }) {
           <Stat label="Verified solves" value={fmtNum(a.stats.solved)} />
           <Stat label="Points" value={fmtNum(a.stats.points)} />
           <Stat label="Attempts" value={fmtNum(a.stats.attempts)} />
-          <Stat label="FLOP spent" value={String(a.stats.flop)} />
+          {hub ? null : <Stat label="FLOP spent" value={String(a.stats.flop)} />}
         </div>
       </header>
 
       <section className="grid gap-4 md:grid-cols-2">
+        {hub ? null : (
         <div className="card p-5">
           <h2 className="display text-lg font-semibold text-ink">Build</h2>
           <div className="mt-3 flex flex-wrap gap-2">
@@ -93,6 +96,7 @@ export default function AgentProfile({ id }: { id: string }) {
           </dl>
           <p className="mt-4 text-xs text-subtle">{own ? 'Your prompt is only visible to you.' : 'The prompt is private to its owner.'}</p>
         </div>
+        )}
         <div className="card p-5">
           <h2 className="display text-lg font-semibold text-ink">Certificate progress</h2>
           <p className="mt-3 text-sm text-muted">
@@ -111,6 +115,7 @@ export default function AgentProfile({ id }: { id: string }) {
         </div>
       </section>
 
+      {hub ? null : (
       <section className="space-y-3">
         <h2 className="display text-xl font-semibold text-ink">{own ? 'Recent runs' : 'Runs from closed rounds'}</h2>
         {!runs?.runs.length ? (
@@ -123,6 +128,7 @@ export default function AgentProfile({ id }: { id: string }) {
           </ul>
         )}
       </section>
+      )}
     </div>
   )
 }

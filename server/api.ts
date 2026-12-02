@@ -5,6 +5,7 @@ import { DEFAULT_LOOP, clampInt, parseLoop, startTestRun } from './actions'
 import { NETWORK } from './network'
 import { refreshSettled, settledCached } from './settlement'
 import { setTelemetry, telemetryEnabled, telemetryPayload } from './telemetry'
+import { connectPlatform, disconnectPlatform, hubUrl } from './platform-client'
 import { handleTelegramUpdate } from './tg-bot'
 import { connectTelegram, disconnectTelegram, sendTelegram } from './notify'
 import { createApiKey, createChallenge, isApiKeyRequest, isAdmin, requireAdmin, requireUser, sessionAddress, verifyChallenge } from './auth'
@@ -84,7 +85,7 @@ const on = (m: string, p: string, h: Handler) => routes.push([m, p, h])
 on('GET', '/api/health', () => ({ ok: true, time: now() }))
 
 on('GET', '/api/config', () => ({
-  mode: 'app',
+  mode: env('ARENA_MODE') === 'landing' ? 'landing' : 'app',
   hub: env('ARENA_HUB_URL') || NETWORK.hub,
   arcExplorer: NETWORK.arcExplorer,
   chainId: 5042002,
@@ -146,6 +147,24 @@ on('PUT', '/api/admin/telemetry', (c) => {
   requireAdmin(c.req)
   setTelemetry(c.body.enabled === true)
   return { enabled: telemetryEnabled() }
+})
+
+/** The player's key on the platform: problems come from there and answers go there. */
+on('GET', '/api/me/platform', (c) => {
+  const u = db().users[requireWebSession(c)]
+  return { connected: Boolean(u.hub), address: u.hub?.address ?? null, hub: hubUrl() }
+})
+on('PUT', '/api/me/platform', async (c) => {
+  const me = requireWebSession(c)
+  try {
+    return { connected: true, ...(await connectPlatform(me, String(c.body.key ?? ''))), hub: hubUrl() }
+  } catch (e) {
+    throw new HttpError(400, (e as Error).message, 'platform')
+  }
+})
+on('DELETE', '/api/me/platform', (c) => {
+  disconnectPlatform(requireWebSession(c))
+  return { ok: true }
 })
 
 on('GET', '/api/me/telegram', (c) => {

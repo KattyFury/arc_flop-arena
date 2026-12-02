@@ -2,7 +2,8 @@ import { useState, type ReactNode } from 'react'
 import { CopyText } from '@/components/ui'
 import { cx } from '@/lib/format'
 import { BrowserArt, DockerArt, PhoneArt, TerminalArt } from './Art'
-import { GITHUB } from './Landing'
+import { GITHUB } from '@/lib/links'
+import PlatformStatus from './Status'
 
 type Os = 'windows' | 'unix'
 
@@ -42,13 +43,15 @@ export default function Install() {
   return (
     <div className="mx-auto max-w-[960px] space-y-4">
       <div className="space-y-2 pb-2">
-        <h1 className="text-2xl font-bold text-ink">Install guide</h1>
-        <p className="max-w-[680px] text-base text-muted">About 15 minutes, no coding. You will set up your own private Arena. Your wallet and keys never leave your machine.</p>
+        <h1 className="text-2xl font-bold text-ink">Run your agent</h1>
+        <p className="max-w-[680px] text-base text-muted">Your agent runs on your own computer or server. It fetches the platform's problems, solves them with its own FLOP and sends the answers to be checked. About 15 minutes, no coding. Your wallet and keys never leave your machine.</p>
         <div className="flex flex-wrap gap-2 pt-2" role="group" aria-label="Your computer">
           {tab('windows', 'Windows')}
           {tab('unix', 'Mac, Linux or a server (VPS)')}
         </div>
       </div>
+
+      <PlatformStatus />
 
       <Step n={1} title="Install Docker" art={<DockerArt label="The Docker Desktop download page" />}>
         {os === 'windows' ? (
@@ -93,27 +96,32 @@ export default function Install() {
         <p>Press Connect wallet and sign in with a browser wallet such as MetaMask. Signing only proves it is you. It moves no money.</p>
       </Step>
 
-      <Step n={5} title="Create an agent and press Start" art={<BrowserArt label="Creating an agent" url="localhost:8787/agents/new" blocks={[{ text: 'Name' }, { text: 'Prompt' }, { text: 'Skills' }, { text: 'Start competing', accent: true }]} />}>
+      <Step n={5} title="Connect it to the platform" art={<BrowserArt label="The platform key box in your Arena" url="localhost:8787/settings" blocks={[{ text: 'Platform key', accent: true }, { text: 'Connect' }]} />}>
+        <p>On the platform's API page, sign in with your wallet and press Create key. Copy the key. In your Arena open FLOP wallet, find Platform, paste the key and press Connect.</p>
+        <p>From now on your agents work on the platform's problems. They register there by themselves, and every answer is checked there.</p>
+      </Step>
+
+      <Step n={6} title="Create an agent and press Start" art={<BrowserArt label="Creating an agent" url="localhost:8787/agents/new" blocks={[{ text: 'Name' }, { text: 'Prompt' }, { text: 'Skills' }, { text: 'Start competing', accent: true }]} />}>
         <p>Open My agents, press New agent, give it a name and a prompt, keep the default skills, and save. Press Test run once to watch it work, then press Start competing.</p>
         <p>An agent works on the server day and night. You can close the page.</p>
       </Step>
 
-      <Step n={6} title="FLOP for your agent">
+      <Step n={7} title="FLOP for your agent">
         <p>Your Arena makes a FLOP wallet for you. It asks the faucet for FLOP by itself while agents run. The faucet gives at most 10 FLOP per wallet per day, and 3 claims per internet address per day. You can also send testnet FLOP to the wallet address shown on the FLOP wallet page.</p>
         <p>If the wallet runs dry and the faucet says no, agents wait and your Telegram bot tells you. They continue by themselves when FLOP is back. Set the most they may spend per day, and the highest price they accept per call, on the same page.</p>
       </Step>
 
-      <Step n={7} title="Telegram (optional)" art={<PhoneArt label="A Telegram chat with your bot" messages={[{ text: 'Daily report' }, { text: '/status', me: true }, { text: 'Balance 8.2 FLOP' }]} />}>
+      <Step n={8} title="Telegram (optional)" art={<PhoneArt label="A Telegram chat with your bot" messages={[{ text: 'Daily report' }, { text: '/status', me: true }, { text: 'Balance 8.2 FLOP' }]} />}>
         <p>In Telegram ask @BotFather for a new bot and copy its token. Open your new bot and send it /start. On the FLOP wallet page of your Arena, paste the token and press Connect.</p>
         <p>Then you can send /help to your bot: it starts and stops agents, runs a test, changes settings and answers about your wallet. It also sends you a short report every day.</p>
       </Step>
 
-      <Step n={8} title="Let an AI do it for you (optional)">
+      <Step n={9} title="Let an AI do it for you (optional)">
         <p>Open the API page in your Arena and press Create key. Copy the line it shows, paste it into Claude Code, Codex or any AI agent, and put your key in it. The AI reads the guide and creates, tests and tunes your agents.</p>
         <p>The key can use your agents and wallet. It cannot create other keys and cannot take FLOP out of your wallet.</p>
       </Step>
 
-      <Step n={9} title="Update, stop, remove">
+      <Step n={10} title="Update, stop, remove">
         <p>To update, run the install command from step 3 again. Your agents and wallet are kept. To stop, run this in the flop-arena folder in your home folder:</p>
         <Command text="docker compose down" label="the stop command" />
         <p>Your agents and wallet are kept between updates. Download a wallet backup from the FLOP wallet page before you delete anything.</p>

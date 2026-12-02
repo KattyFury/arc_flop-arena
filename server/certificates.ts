@@ -4,9 +4,7 @@
  */
 import { buildTree, proofFor, type EvidenceLeaf } from '../src/lib/merkle'
 import { getAspect } from './aspects/math'
-import { env } from './env'
-import { NETWORK } from './network'
-import { createEoaWallet } from './wallets'
+import { mintCertificate } from './cert-chain'
 import { db, now, save, type CertRec } from './store'
 import { singleton } from './util'
 
@@ -53,28 +51,6 @@ export function onSolve(agentId: string) {
 
 const chain = singleton('chainLock', () => ({ busy: false }))
 
-/** Solved problems with what the hub needs to re-check them. */
-function hubLeaves(agentId: string) {
-  const d = db()
-  return verifiedLeaves(agentId).map((l) => {
-    const p = d.problems[l.problemId]
-    return { problemId: l.problemId, answer: l.answer, difficulty: p?.difficulty, seed: p?.seed }
-  })
-}
-
-async function claimAtHub(agent: string, agentId: string): Promise<{ txHash?: string; root: string; solves: number }> {
-  const hub = (env('ARENA_HUB_URL') || NETWORK.hub).replace(/\/+$/, '')
-  const r = await fetch(`${hub}/api/cert/claim`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ agent, leaves: hubLeaves(agentId) }),
-    signal: AbortSignal.timeout(150_000),
-  })
-  const j = (await r.json().catch(() => ({}))) as { txHash?: string; root?: string; solves?: number; error?: string }
-  if (!r.ok) throw new Error(j.error ?? `The certificate service answered ${r.status}`)
-  return { txHash: j.txHash, root: j.root ?? '', solves: j.solves ?? 0 }
-}
-
 /** Evidence snapshot for the agent's currently recorded root (for proofs). */
 export function evidenceFor(agentId: string) {
   const c = db().certs[agentId]
@@ -86,9 +62,9 @@ export function evidenceFor(agentId: string) {
   }
 }
 
-/** Write pending certificates onchain, one transaction at a time. */
+/** Write pending certificates onchain, one transaction at a time. Only the platform (hub) does this. */
 export async function processPending(): Promise<void> {
-  if (chain.busy) return
+  if (process.env.ARENA_MODE !== 'landing' || chain.busy) return
   chain.busy = true
   try {
     const d = db()
@@ -98,13 +74,8 @@ export async function processPending(): Promise<void> {
       const agent = d.agents[c.agentId]
       if (!agent) continue
       try {
-        if (!agent.wallet.address) {
-          const w = await createEoaWallet(agent.name, agent.id)
-          agent.wallet = { circleWalletId: w.id, address: w.address }
-          c.address = w.address
-          save()
-        }
-        c.address = agent.wallet.address ?? c.address
+        if (!agent.wallet.address) continue
+        c.address = agent.wallet.address
 
         const leaves = verifiedLeaves(c.agentId)
         const solves = leaves.length
@@ -119,8 +90,8 @@ export async function processPending(): Promise<void> {
         c.status = 'submitted'
         c.updatedAt = now()
         save()
-        const res = await claimAtHub(c.address, c.agentId)
-        c.root = res.root || root
+        const res = await mintCertificate(c.address, leaves.length, root)
+        c.root = root
         c.snapshot = leaves
         c.txHash = res.txHash ?? c.txHash
         c.recordedTier = tierForSolves(leaves.length)

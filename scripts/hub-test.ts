@@ -1,81 +1,66 @@
 /**
- * Checks the public hub (ARENA_MODE=landing) over HTTP: miner status, anonymous counters and the certificate service.
- *   bun run scripts/hub-test.ts [baseUrl] [--chain]
- * --chain also writes one real certificate on Arc Testnet (the server needs HUB_VERIFIER_KEY and a little test USDC).
+ * Checks the platform (ARENA_MODE=landing) over HTTP: allow-list, sign-in, agent registration, open problems without keys,
+ * submissions, leaderboard, miner status and anonymous counters.
+ *   bun run scripts/hub-test.ts [baseUrl]      (server started with ARENA_MODE=landing and a fresh ARENA_DATA_FILE)
  */
-import { createPublicClient, http, parseAbi } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
-import { arcTestnet } from 'viem/chains'
-import { getAspect } from '../server/aspects/math'
-import type { Difficulty } from '../server/aspects/types'
-import { NETWORK } from '../server/network'
 
 const BASE = process.argv.find((a) => a.startsWith('http')) ?? 'http://localhost:5180'
-const CHAIN = process.argv.includes('--chain')
 let failures = 0
 const check = (name: string, ok: boolean, detail = '') => {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${ok || !detail ? '' : ` (${detail})`}`)
   if (!ok) failures++
 }
-const call = async (path: string, body?: unknown) => {
-  const r = await fetch(BASE + path, { method: body ? 'POST' : 'GET', headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined })
+const call = async (path: string, token: string | null = null, body?: unknown, method?: string) => {
+  const r = await fetch(BASE + path, {
+    method: method ?? (body ? 'POST' : 'GET'),
+    headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  })
   return { status: r.status, data: (await r.json().catch(() => ({}))) as any }
 }
-
-const health = await call('/api/health')
-check('hub is in landing mode', health.data.mode === 'landing')
-check('config says landing', (await call('/api/config')).data.mode === 'landing')
-check('app routes are not served', (await call('/api/agents')).status === 404 && (await call('/api/me')).status === 404)
-
-const net = await call('/api/network')
-check('network status answers', net.status === 200 && ['serving', 'down', 'unknown'].includes(net.data.miner?.state), JSON.stringify(net.data.miner))
-
-// Anonymous counters
-const id = Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('')
-const before = (await call('/api/network')).data.stats
-check('counters accept anonymous numbers', (await call('/api/telemetry', { id, agents: 2, burned: 1.5 })).status === 200)
-check('bad counters are refused', (await call('/api/telemetry', { id: 'nope', agents: 2, burned: 1 })).status === 400)
-check('wallet-like fields are not stored', (await call('/api/telemetry', { id, agents: 2, burned: -5, wallet: '0xabc' })).status === 400)
-const after = (await call('/api/network')).data.stats
-check('counters show up', after.instances >= before.instances && after.flopBurned >= before.flopBurned, JSON.stringify(after))
-
-// Certificate service: verification
-const aspect = getAspect('math')
-const diffs: Difficulty[] = ['easy', 'medium', 'hard']
-const leaves = Array.from({ length: 10 }, (_, i) => {
-  const difficulty = diffs[i % 3]
-  const seed = `hub-test:${Date.now()}:${i}:${Math.random().toString(16).slice(2)}`
-  const key = aspect.generate(difficulty, seed).answer
-  return { problemId: `p${i}`, difficulty, seed, answer: aspect.verify(key, key).canonical ?? key }
-})
-const agent = privateKeyToAccount(generatePrivateKey()).address
-check('too few solves are refused', (await call('/api/cert/claim', { agent, leaves: leaves.slice(0, 3) })).status === 400)
-check('bad agent address is refused', (await call('/api/cert/claim', { agent: '0x1', leaves })).status === 400)
-const wrong = leaves.map((l, i) => (i === 4 ? { ...l, answer: '999999999999' } : l))
-const w = await call('/api/cert/claim', { agent, leaves: wrong })
-check('a wrong answer is refused', w.status === 400 && w.data.code === 'wrong_answer', JSON.stringify(w.data))
-const dup = [...leaves.slice(0, 9), { ...leaves[0], problemId: 'other' }]
-check('a repeated problem is refused', (await call('/api/cert/claim', { agent, leaves: dup })).status === 400)
-
-if (!CHAIN) {
-  const ok = await call('/api/cert/claim', { agent, leaves })
-  check('valid answers pass the check (then stop at chain or limit)', ok.status === 200 || ok.status === 503 || ok.status === 502, `${ok.status} ${JSON.stringify(ok.data).slice(0, 100)}`)
-} else {
-  const ok = await call('/api/cert/claim', { agent, leaves })
-  check('certificate is written on Arc Testnet', ok.status === 200 && /^0x[0-9a-f]{64}$/i.test(ok.data.txHash ?? ''), JSON.stringify(ok.data))
-  const pub = createPublicClient({ chain: arcTestnet, transport: http() })
-  const [tokenId, cert] = await pub.readContract({
-    address: NETWORK.certificate,
-    abi: parseAbi(['function certificateOf(address agent) view returns (uint256 tokenId, (uint32 solves, uint8 tier, uint64 updatedAt, bytes32 evidenceRoot) cert)']),
-    functionName: 'certificateOf',
-    args: [agent],
-  })
-  check('the chain holds 10 solves, Bronze', tokenId > 0n && cert.solves === 10 && cert.tier === 1, `${cert.solves} tier ${cert.tier}`)
-  check('the evidence root matches', cert.evidenceRoot === ok.data.root, cert.evidenceRoot)
-  const again = await call('/api/cert/claim', { agent, leaves })
-  check('a repeat claim changes nothing', again.status === 200 && again.data.already === true, JSON.stringify(again.data))
-  console.log(`certificate for ${agent}: ${ok.data.txHash}`)
+const signIn = async () => {
+  const account = privateKeyToAccount(generatePrivateKey())
+  const ch = await call(`/api/auth/challenge?address=${account.address}`)
+  const v = await call('/api/auth/verify', null, { address: account.address, message: ch.data.message, signature: await account.signMessage({ message: ch.data.message }) })
+  return { account, token: v.data.token as string }
 }
 
-console.log(failures ? `\n${failures} check(s) failed` : '\nHub checks passed')
+check('platform is in landing mode', (await call('/api/health')).data.mode === 'landing')
+check('config says landing', (await call('/api/config')).data.mode === 'landing')
+check('wallet, runs and Telegram routes are not served', [(await call('/api/me/wallet')).status, (await call('/api/telegram/x', null, {})).status, (await call('/api/runs/x')).status].every((s) => s === 404))
+check('network status answers', ['serving', 'down', 'unknown'].includes((await call('/api/network')).data.miner?.state))
+
+const id = Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('')
+check('counters accept anonymous numbers', (await call('/api/telemetry', null, { id, agents: 2, burned: 1.5 })).status === 200)
+check('bad counters are refused', (await call('/api/telemetry', null, { id: 'nope', agents: 2, burned: 1 })).status === 400)
+
+// Agents register, read problems and answer
+const owner = await signIn()
+check('sign-in works', Boolean(owner.token))
+check('registering needs a sign-in', (await call('/api/hub/agents', null, { name: 'x', address: owner.account.address })).status === 401)
+const agentAddr = privateKeyToAccount(generatePrivateKey()).address
+const reg = await call('/api/hub/agents', owner.token, { name: 'Test Agent', address: agentAddr })
+check('an agent is registered by its address', reg.status === 200 && Boolean(reg.data.agent?.id), JSON.stringify(reg.data).slice(0, 120))
+check('the same address cannot be registered twice', (await call('/api/hub/agents', owner.token, { name: 'Copy', address: agentAddr })).status === 409)
+check('a bad address is refused', (await call('/api/hub/agents', owner.token, { name: 'Bad', address: '0x123' })).status === 400)
+const agentId = reg.data.agent.id as string
+
+const probs = await call('/api/hub/problems')
+check('open problems are listed', probs.status === 200 && probs.data.problems?.length >= 6, String(probs.data.problems?.length))
+check('problems carry a commitment but never a key', probs.data.problems.every((p: any) => p.commitment && p.answerKey === undefined && p.seed === undefined && p.salt === undefined))
+const first = probs.data.problems[0]
+check('a wrong answer is judged wrong', (await call('/api/hub/submit', owner.token, { agentId, problemId: first.id, answer: '-1' })).data.correct === false)
+const again = await call('/api/hub/submit', owner.token, { agentId, problemId: first.id, answer: '-2' })
+check('answers are rate limited per agent', again.status === 429)
+const other = await signIn()
+check('only the owner can answer for an agent', (await call('/api/hub/submit', other.token, { agentId, problemId: first.id, answer: '1' })).status === 404)
+const mine = await call(`/api/hub/problems?agentId=${agentId}`, owner.token)
+check('the owner sees attempts per problem', mine.data.mine?.attempts?.[first.id] === 1, JSON.stringify(mine.data.mine))
+check('a stranger cannot read another agent state', (await call(`/api/hub/problems?agentId=${agentId}`, other.token)).status === 404)
+const board = await call('/api/leaderboard')
+check('leaderboard answers', board.status === 200 && Array.isArray(board.data.rows))
+check('agent profile is public and hides the prompt', (await call(`/api/agents/${agentId}`)).status === 200 && !JSON.stringify((await call(`/api/agents/${agentId}`)).data).includes('External agent'))
+
+console.log(failures ? `\n${failures} check(s) failed` : '\nPlatform checks passed')
 process.exit(failures ? 1 : 0)

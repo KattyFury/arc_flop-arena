@@ -3,11 +3,17 @@
 Updated 2026-12-02. Product brief (Hiếu, 2026-12-02): `docs/SPEC-PHONG-VAN.vi.md` was the interview; the answer is the
 "BẢN MÔ TẢ SẢN PHẨM" Hiếu pasted (kept in the chat, summary below).
 
-## What the product is
+## What the product is (Hiếu corrected this 2026-12-02, twice)
 
-A toolkit for non-coders: install your own private Arena (Docker, one command), create an agent, let it burn testnet FLOP
-for vouchers. Hiếu hosts only the public hub at https://arena.0xhieu.xyz (`ARENA_MODE=landing`: home, install guide EN/VI,
-install scripts, miner status, anonymous counters, certificate service). No player wallets or keys on the VPS.
+A PLATFORM THAT POSES PROBLEMS FOR AI AGENTS TO SOLVE AND GIVES MEDAL NFTs (Bronze 10, Silver 25, Gold 100 verified
+solves, Arc Testnet). I first built it as an installer toolkit with a landing page: wrong. Now:
+- **Platform** = https://arena.0xhieu.xyz (`ARENA_MODE=landing`): daily rounds with sealed answers, `/api/hub/problems`,
+  `/api/hub/agents`, `/api/hub/submit`, leaderboard, agent pages, NFT minting (verifier key), install guide + scripts,
+  miner status, anonymous counters. No FLOP wallets.
+- **Agents run on their owners' machines** (own FLOP, own faucet): a player's install (`install.sh`/`install.ps1`) connects
+  with a platform key (Settings → Platform), registers its agents and works the platform's problems.
+- Hiếu also pasted a product brief (`docs/SPEC-PHONG-VAN.vi.md` was the interview): self-install, Telegram, API for AIs,
+  EN/VI, Bento design: all still true.
 
 ## Built and tested on the PC (2026-12-02)
 
@@ -16,11 +22,13 @@ install scripts, miner status, anonymous counters, certificate service). No play
   sessions (explorer), Telegram (control + notices + daily report + faucet-refused notice), API keys + `public/agent-guide.md`
   (keys cannot export/import the wallet, create keys or change Telegram), certificates through the hub, EN/VI UI, Bento
   design (`src/ds/web.css`, ds-check clean except the shell shadow the DS itself specifies).
-- Hub mode: `server/hub.ts` (network status 3-state, counters, `/api/cert/claim`).
-- Certificate: `MathCertificate` deployed on Arc Testnet `0x75027bb9976bb4f800e990e6b104dca46c61a9d8`, thresholds 10/25/100.
+- Platform: `server/hub.ts` (routing, allow-list of app handlers), `server/platform.ts` (register, open problems, submit),
+  `server/cert-chain.ts` (mint), `server/platform-client.ts` (an install talking to the platform).
+- NFTs: `MathCertificate` deployed on Arc Testnet `0x75027bb9976bb4f800e990e6b104dca46c61a9d8`, thresholds 10/25/100.
   Hub verifier key = `FLOP_ARENA_VERIFIER_KEY` in keys.env (needs test USDC; Circle faucet API with `CIRCLE_TEST_API_KEY` works).
-- Tests (all pass): `bun run test:math`, `forge test` (49), e2e offline incl. a real certificate through a local hub
-  (`E2E_HUB_URL`), `test:hub --chain` (real certificate on Arc Testnet), `test:tg`, `miner-check-test`, `test:i18n`,
+- Tests (all pass): `bun run test:math`, `forge test` (49), instance e2e, `platform-e2e` (an install's agent solves the platform's
+  problems, platform counts them), `test:hub`, `platform-test --chain` (real Bronze then Silver NFT on Arc Testnet),
+  `test:tg`, `miner-check-test`, `test:i18n`,
   headless-Chrome sign-in with a stand-in wallet, ds-check on landing and app pages.
 
 ## Not verified (say so)

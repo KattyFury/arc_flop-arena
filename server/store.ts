@@ -37,6 +37,8 @@ export interface UserRec {
   oldFlopWallets?: Array<{ address: string; enc: string }>
   /** Keys for scripts and other programs; only the hash is kept. */
   apiKeys?: Array<{ id: string; name: string; prefix: string; hash: string; createdAt: number; lastUsedAt?: number }>
+  /** The player's key on the platform (fa_..., encrypted) and the address it belongs to. */
+  hub?: { keyEnc: string; address: string }
   telegram?: { tokenEnc: string; chatId: string; bot: string; hook: string; secret: string; lastPausedAt?: number; lastFaucetNoticeAt?: number; lastReportDay?: string }
 }
 
@@ -50,6 +52,8 @@ export interface LoopConfig {
 
 export interface AgentRec {
   id: string
+  /** The same agent on the platform; answers are sent there. */
+  hubAgentId?: string
   owner: string
   name: string
   description: string
@@ -68,6 +72,8 @@ export interface AgentRec {
 
 export interface ProblemRec {
   id: string
+  /** Copied from the platform: the key is not known here, answers are checked there. */
+  remote?: boolean
   batchId: string
   aspect: string
   kind: 'answer' | 'proof'

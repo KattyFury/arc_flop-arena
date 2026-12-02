@@ -11,7 +11,7 @@ import { extname, join, resolve, sep } from 'node:path'
 import { handle } from './api'
 import { handleHub } from './hub'
 import { bindOwnerBot } from './notify'
-import { startScheduler } from './scheduler'
+import { startHubScheduler, startScheduler } from './scheduler'
 import { flush } from './store'
 
 const PORT = Number(process.env.PORT) || 8787
@@ -103,7 +103,8 @@ createServer((req, res) => {
   void (LANDING ? handleHub : handle)(req, res)
 }).listen(PORT, HOST, () => {
   console.log(`Flop Arena on http://${HOST}:${PORT}`)
-  if (!LANDING) {
+  if (LANDING) startHubScheduler()
+  else {
     startScheduler()
     void bindOwnerBot()
   }

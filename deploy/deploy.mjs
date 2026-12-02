@@ -61,6 +61,7 @@ c.on('ready', async () => {
     await run(`cat > ${DIR}/.env && chmod 600 ${DIR}/.env`,
       `ARENA_MODE=landing
 ARENA_DOCKERFILE=Dockerfile.deploy
+ADMIN_ADDRESSES=${keys.FLOP_ARENA_ADMIN_ADDRESSES || keys.FLOP_ARENA_BOT_OWNER || ''}
 APP_SECRET=${keys.FLOP_ARENA_APP_SECRET}
 HUB_VERIFIER_KEY=${keys.FLOP_ARENA_VERIFIER_KEY}
 TRUST_PROXY=${keys.FLOP_ARENA_TRUST_PROXY ?? 1}

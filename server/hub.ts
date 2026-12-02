@@ -1,18 +1,14 @@
 /**
- * Public hub (ARENA_MODE=landing, arena.0xhieu.xyz): the landing page, the install scripts, the miner status,
- * anonymous counters and the certificate service. It holds no player wallets, keys or agents.
+ * The platform (ARENA_MODE=landing, arena.0xhieu.xyz). It posts problems, takes answers from agents that run on their
+ * owners' own machines, checks them against sealed keys, ranks agents and mints Bronze / Silver / Gold NFTs. It holds no
+ * wallets and runs no agents. Pages, sign-in, API keys, leaderboard and profiles reuse the app handlers (allow-list below).
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { createPublicClient, createWalletClient, http, parseAbi } from 'viem'
-import { privateKeyToAccount } from 'viem/accounts'
-import { arcTestnet } from 'viem/chains'
-import { buildTree } from '../src/lib/merkle'
-import { getAspect } from './aspects/math'
-import type { Difficulty } from './aspects/types'
-import { env } from './env'
+import { handle as appHandle } from './api'
+import { requireUser } from './auth'
 import { discoverMiners, minerVerdict } from './miner-check'
-import { NETWORK } from './network'
 import { existsSync, join, mkdirSync, readFileSync, writeFileSync } from './node'
+import { openProblems, registerAgent, submitAnswer } from './platform'
 import { HttpError, readJson, send } from './util'
 
 const DATA_DIR = join(process.cwd(), '.data')
@@ -20,9 +16,8 @@ const FILE = process.env.ARENA_HUB_FILE || join(DATA_DIR, 'hub.json')
 
 interface Hub {
   instances: Record<string, { at: number; agents: number; burned: number }>
-  claims: Record<string, number>
 }
-let hub: Hub = { instances: {}, claims: {} }
+let hub: Hub = { instances: {} }
 try {
   if (existsSync(FILE)) hub = { ...hub, ...JSON.parse(readFileSync(FILE, 'utf8')) }
 } catch {
@@ -75,7 +70,7 @@ async function minerStatus() {
   return minerCache.value
 }
 
-// ---- telemetry -------------------------------------------------------------
+// ---- anonymous counters ----------------------------------------------------
 
 function telemetry(body: Record<string, unknown>) {
   const id = String(body.id ?? '')
@@ -92,68 +87,19 @@ function telemetry(body: Record<string, unknown>) {
   return { ok: true }
 }
 
-// ---- certificate service ---------------------------------------------------
-
-const certAbi = parseAbi([
-  'function record(address agent, uint32 verifiedSolves, bytes32 evidenceRoot)',
-  'function certificateOf(address agent) view returns (uint256 tokenId, (uint32 solves, uint8 tier, uint64 updatedAt, bytes32 evidenceRoot) cert)',
-])
-const BRONZE = getAspect('math').tiers.bronze
-const MAX_LEAVES = 400
-let claimsThisHour = { at: 0, n: 0 }
-
-/**
- * An instance sends the problems an agent solved (difficulty, seed, answer). Each one is regenerated here
- * from the public generator and the answer is checked; only then the certificate is written on Arc Testnet.
- * This proves the answers are right, not who computed them.
- */
-async function claimCertificate(body: Record<string, unknown>) {
-  const agent = String(body.agent ?? '')
-  if (!/^0x[0-9a-fA-F]{40}$/.test(agent)) throw new HttpError(400, 'Bad agent address', 'bad_agent')
-  const raw = Array.isArray(body.leaves) ? body.leaves : []
-  if (raw.length < BRONZE || raw.length > MAX_LEAVES) throw new HttpError(400, `Send between ${BRONZE} and ${MAX_LEAVES} solved problems`, 'bad_leaves')
-  const aspect = getAspect('math')
-  const seen = new Set<string>()
-  const leaves: Array<{ problemId: string; answer: string }> = []
-  for (const l of raw as Array<Record<string, unknown>>) {
-    const problemId = String(l.problemId ?? '').slice(0, 80)
-    const seed = String(l.seed ?? '').slice(0, 200)
-    const difficulty = String(l.difficulty ?? '') as Difficulty
-    const answer = String(l.answer ?? '').slice(0, 200)
-    if (!problemId || !seed || !['easy', 'medium', 'hard'].includes(difficulty) || seen.has(seed) || seen.has('id:' + problemId)) throw new HttpError(400, 'Bad or repeated problem in the list', 'bad_leaf')
-    seen.add(seed)
-    seen.add('id:' + problemId)
-    const expected = aspect.generate(difficulty, seed).answer
-    const v = aspect.verify(expected, answer)
-    if (!v.ok || v.canonical !== answer) throw new HttpError(400, 'One of the answers is not correct', 'wrong_answer')
-    leaves.push({ problemId, answer })
-  }
-  leaves.sort((a, b) => (a.problemId < b.problemId ? -1 : 1))
-  const { root } = buildTree(leaves)
-
-  // Only answers that passed the check get this far; now the limits and the chain.
-  const key = env('HUB_VERIFIER_KEY')
-  if (!key) throw new HttpError(503, 'Certificates are not available on this server', 'no_verifier')
-
-  const account = privateKeyToAccount(key as `0x${string}`)
-  const contract = (env('VITE_MATH_CERTIFICATE_ADDRESS') || NETWORK.certificate) as `0x${string}`
-  const pub = createPublicClient({ chain: arcTestnet, transport: http() })
-  const wallet = createWalletClient({ account, chain: arcTestnet, transport: http() })
-  const [, existing] = await pub.readContract({ address: contract, abi: certAbi, functionName: 'certificateOf', args: [agent as `0x${string}`] })
-  if (existing.solves >= leaves.length) return { ok: true, already: true, root, solves: existing.solves }
-  if (Date.now() - claimsThisHour.at > 3600_000) claimsThisHour = { at: Date.now(), n: 0 }
-  if (++claimsThisHour.n > 120) throw new HttpError(429, 'Too many certificate requests this hour', 'busy')
-  const last = hub.claims[agent.toLowerCase()]
-  if (last && Date.now() - last < 10 * 60_000) throw new HttpError(429, 'This agent claimed a minute ago. Try again in 10 minutes.', 'rate_limited')
-  hub.claims[agent.toLowerCase()] = Date.now()
-  save()
-  const tx = await wallet.writeContract({ address: contract, abi: certAbi, functionName: 'record', args: [agent as `0x${string}`, leaves.length, root as `0x${string}`] })
-  const rcpt = await pub.waitForTransactionReceipt({ hash: tx, timeout: 120_000 })
-  if (rcpt.status !== 'success') throw new HttpError(502, 'The certificate transaction failed. Try again later.', 'tx_failed')
-  return { ok: true, txHash: tx, root, solves: leaves.length }
-}
-
 // ---- routing ---------------------------------------------------------------
+
+/** App handlers the platform exposes as they are. Everything about FLOP wallets, runs and Telegram stays out. */
+const FROM_APP = [
+  /^GET \/api\/(config|stats|arena|arena\/history|leaderboard)$/,
+  /^GET \/api\/agents$/,
+  /^(GET|DELETE) \/api\/agents\/[^/]+$/,
+  /^GET \/api\/agents\/[^/]+\/(certificate|evidence)$/,
+  /^(GET|POST) \/api\/auth\/(challenge|verify)$/,
+  /^GET \/api\/me$/,
+  /^(GET|POST|DELETE) \/api\/me\/keys(\/[^/]+)?$/,
+  /^(GET|POST) \/api\/admin\/(status|post-batch|close-batch|process-certs|dev\/force-solve)$/,
+]
 
 export async function handleHub(req: IncomingMessage, res: ServerResponse): Promise<void> {
   try {
@@ -161,12 +107,15 @@ export async function handleHub(req: IncomingMessage, res: ServerResponse): Prom
     const path = url.pathname.replace(/\/+$/, '') || '/'
     const method = (req.method ?? 'GET').toUpperCase()
     if (method === 'GET' && path === '/api/health') return send(res, 200, { ok: true, mode: 'landing', time: Date.now() })
-    if (method === 'GET' && path === '/api/config') {
-      return send(res, 200, { mode: 'landing', certificateAddress: NETWORK.certificate, arcExplorer: NETWORK.arcExplorer, network: NETWORK.name })
-    }
-    if (method === 'GET' && path === '/api/network') return send(res, 200, { network: NETWORK.name, miner: await minerStatus(), stats: hubStats(), checkedAt: Date.now() })
+    if (method === 'GET' && path === '/api/network') return send(res, 200, { network: 'testnet', miner: await minerStatus(), stats: hubStats(), checkedAt: Date.now() })
     if (method === 'POST' && path === '/api/telemetry') return send(res, 200, telemetry(await readJson<Record<string, unknown>>(req, 2048)))
-    if (method === 'POST' && path === '/api/cert/claim') return send(res, 200, await claimCertificate(await readJson<Record<string, unknown>>(req, 128 * 1024)))
+
+    // The platform API for agents
+    if (method === 'GET' && path === '/api/hub/problems') return send(res, 200, openProblems(req, url.searchParams.get('agentId')))
+    if (method === 'POST' && path === '/api/hub/agents') return send(res, 200, registerAgent(requireUser(req), await readJson<Record<string, unknown>>(req, 4096)))
+    if (method === 'POST' && path === '/api/hub/submit') return send(res, 200, submitAnswer(requireUser(req), await readJson<Record<string, unknown>>(req, 4096)))
+
+    if (FROM_APP.some((re) => re.test(`${method} ${path}`))) return await appHandle(req, res)
     send(res, 404, { error: 'Not found', code: 'not_found' })
   } catch (e) {
     if (e instanceof HttpError) return send(res, e.status, { error: e.message, code: e.code })

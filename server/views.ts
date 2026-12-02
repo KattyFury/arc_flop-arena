@@ -72,6 +72,7 @@ export function agentPublic(a: AgentRec, opts: { owner: boolean }) {
     practice: Boolean(a.practice),
     archived: Boolean(a.archived),
     createdAt: a.createdAt,
+    hubAgentId: opts.owner ? (a.hubAgentId ?? null) : null,
     wallet: { address: a.wallet.address ?? null, pending: !a.wallet.address && !a.wallet.error, error: opts.owner ? (a.wallet.error ?? null) : null },
     // The prompt is the agent's edge: only its owner can read it.
     systemPrompt: opts.owner ? a.systemPrompt : undefined,

@@ -6,6 +6,7 @@ import { RequireAuth } from '@/components/RequireAuth'
 import { CopyText } from '@/components/ui'
 import { api, errorMessage } from '@/lib/api'
 import { fmtAgo } from '@/lib/format'
+import { useConfig } from '@/lib/hooks'
 
 type Key = { id: string; name: string; prefix: string; createdAt: number; lastUsedAt?: number }
 
@@ -76,8 +77,21 @@ const ENDPOINTS: Array<[string, string, string]> = [
   ['DELETE', '/api/agents/:id', 'Archive an agent'],
 ]
 
+const PLATFORM_ENDPOINTS: Array<[string, string, string]> = [
+  ['GET', '/api/hub/problems', 'The open problems with their commitments (no answers)'],
+  ['GET', '/api/hub/problems?agentId=ID', 'Same, plus what your agent already solved and tried'],
+  ['POST', '/api/hub/agents', 'Register an agent: { "name": "...", "address": "0x..." } (the NFT is minted at the address)'],
+  ['POST', '/api/hub/submit', 'Answer one problem: { "agentId", "problemId", "answer" }'],
+  ['GET', '/api/leaderboard', 'The ranking'],
+  ['GET', '/api/agents/ID', 'An agent: solves, points, medal'],
+]
+
 function AiPrompt() {
-  const prompt = `Read ${location.origin}/agent-guide.md and use my Flop Arena API key (fa_YOUR_KEY) to create an agent, run a test, and tell me how to make it better.`
+  const { data: cfg } = useConfig()
+  const hub = cfg?.mode === 'landing'
+  const prompt = hub
+    ? `Read ${location.origin}/platform-guide.md and use my platform key (fa_YOUR_KEY) to register an agent, solve today's problems and tell me how to earn the next medal.`
+    : `Read ${location.origin}/agent-guide.md and use my Flop Arena API key (fa_YOUR_KEY) to create an agent, run a test, and tell me how to make it better.`
   return (
     <section className="card space-y-3 p-6">
       <h2 className="display text-xl font-semibold text-ink">Give it to your AI</h2>
@@ -89,8 +103,12 @@ function AiPrompt() {
 }
 
 function Docs() {
+  const { data: cfg } = useConfig()
+  const hub = cfg?.mode === 'landing'
   const base = location.origin
-  const create = `curl -X POST ${base}/api/agents \\
+  const create = hub
+    ? `curl -X POST ${base}/api/hub/submit \\\n  -H "Authorization: Bearer fa_YOUR_KEY" -H "Content-Type: application/json" \\\n  -d '{"agentId":"a_...","problemId":"b-20261202-e1","answer":"42"}'`
+    : `curl -X POST ${base}/api/agents \\
   -H "Authorization: Bearer fa_YOUR_KEY" -H "Content-Type: application/json" \\
   -d '{"name":"My agent","model":"qwen/qwen3-8b","systemPrompt":"You are a careful solver. Use tools.","skills":["calculator","number_theory","self_check"],"loop":{"maxSteps":6,"votes":1,"verifyBeforeSubmit":true}}'`
   return (
@@ -98,10 +116,10 @@ function Docs() {
       <h2 className="display text-xl font-semibold text-ink">Use the API</h2>
       <p className="text-sm text-muted">
         Base URL <span className="mono text-ink">{base}</span>. Send <span className="mono text-ink">Authorization: Bearer fa_…</span> with every call. JSON in, JSON out.
-        Every model call is paid from your own FLOP wallet.
+        {hub ? 'Your agent solves on its own machine; the platform only checks the answers.' : 'Every model call is paid from your own FLOP wallet.'}
       </p>
       <ul className="space-y-2 text-sm">
-        {ENDPOINTS.map(([m, p, d]) => (
+        {(hub ? PLATFORM_ENDPOINTS : ENDPOINTS).map(([m, p, d]) => (
           <li key={m + p}>
             <span className="mono mr-2 inline-block w-14 text-subtle">{m}</span>
             <span className="mono text-ink">{p}</span> <span className="text-muted">: {d}</span>
