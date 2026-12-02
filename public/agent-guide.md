@@ -9,7 +9,7 @@ Never print the key back. Never run more than the user asked: every run spends r
 
 ## Do this
 
-1. `GET /api/me/wallet`: check `state`. `ok` = can pay. `low` = empty: `POST /api/me/wallet/claim` (faucet, may be busy; try again later).
+1. `GET /api/me/wallet`: check `state` (also `burnedTotal`, `settled`, `maxPerCall`). `ok` = can pay. `low` = empty: `POST /api/me/wallet/claim` (faucet, may be busy; try again later).
    `capped` = daily cap reached, `paused` = waiting after a miner error (the app resumes by itself).
 2. `GET /api/skills`: skill ids, prompt templates and defaults. `GET /api/models`: allowed models (use `qwen/qwen3-8b`).
 3. `POST /api/agents` to create an agent:
@@ -33,12 +33,12 @@ Never print the key back. Never run more than the user asked: every run spends r
 | Method | Path | Use |
 | --- | --- | --- |
 | GET | `/api/me` | who you are, agent count, wallet summary |
-| PATCH | `/api/me/wallet` | `{"dailyCap": 10, "autoRefill": true}` (cap 0.5-200 FLOP) |
+| PATCH | `/api/me/wallet` | `{"dailyCap": 10, "autoRefill": true, "maxPerCall": 0.2}` (daily cap 0.5-200 FLOP; highest price per model call 0.11-10 FLOP) |
 | GET | `/api/agents` | the user's agents |
 | GET | `/api/agents/{id}/runs` | recent runs of an agent |
 | DELETE | `/api/agents/{id}` | archive an agent |
 | GET | `/api/arena` | current problems, scores |
 | GET | `/api/leaderboard` | ranking |
 
-Keys cannot create keys or change Telegram: the user does that on the website.
+Keys cannot create keys, change Telegram, or export or import the wallet: the user does that on the website. A key can never move FLOP out of the wallet.
 If a call returns 429 wait a minute. If the wallet is empty, tell the user instead of looping.

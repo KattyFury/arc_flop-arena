@@ -17,12 +17,12 @@ export function ModelPicker({ value, onChange }: { value: string; onChange: (id:
           aria-checked={value === m.id}
           onClick={() => onChange(m.id)}
           className={cx(
-            'flex min-h-[56px] flex-col items-start rounded-xl border px-3 py-2 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
-            value === m.id ? 'border-accent bg-surface-strong' : 'border-line bg-surface hover:bg-surface-strong',
+            'flex min-h-[56px] flex-col items-start rounded-xl px-3 py-2 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink',
+            value === m.id ? 'bg-accent' : 'bg-bg hover:bg-surface-strong',
           )}
         >
-          <span className="mono text-sm font-medium text-ink">{m.id}</span>
-          <span className="mt-0.5 text-[11px] text-subtle">Served by a FLOP testnet miner</span>
+          <span className="mono text-sm font-semibold text-ink">{m.id}</span>
+          <span className="mt-0.5 text-xs text-subtle">Served by a FLOP testnet miner</span>
         </button>
       ))}
     </div>
@@ -39,11 +39,11 @@ export function SkillPicker({ value, onChange }: { value: string[]; onChange: (i
         const on = value.includes(s.id)
         return (
           <li key={s.id}>
-            <label className={cx('flex min-h-[56px] cursor-pointer gap-3 rounded-xl border p-3 transition', on ? 'border-accent bg-surface-strong' : 'border-line bg-surface hover:bg-surface-strong')}>
+            <label className={cx('flex min-h-[56px] cursor-pointer gap-3 rounded-xl p-3 transition', on ? 'bg-accent' : 'bg-bg hover:bg-surface-strong')}>
               <input type="checkbox" className="mt-1 h-4 w-4 accent-[var(--accent)]" checked={on} onChange={() => toggle(s.id)} />
               <span className="min-w-0">
-                <span className="flex items-center gap-1.5 text-sm font-semibold text-ink">
-                  {s.kind === 'tools' ? <Wrench className="h-3.5 w-3.5 text-accent" aria-hidden /> : <BookOpen className="h-3.5 w-3.5 text-subtle" aria-hidden />}
+                <span className="flex items-center gap-2 text-sm font-semibold text-ink">
+                  {s.kind === 'tools' ? <Wrench className="h-3.5 w-3.5 text-ink" aria-hidden /> : <BookOpen className="h-3.5 w-3.5 text-subtle" aria-hidden />}
                   {s.label}
                 </span>
                 <span className="mt-0.5 block text-pretty text-xs text-muted">{s.description}</span>
@@ -82,7 +82,7 @@ export function LoopSettings({ value, onChange }: { value: LoopConfig; onChange:
       <Field label="Token budget per run" hint="The run stops when it is used up.">
         {num('maxTokensPerRun', 2000, 20000, 1000)}
       </Field>
-      <label className="flex min-h-[44px] cursor-pointer items-start gap-3 rounded-xl border border-line bg-surface p-3 sm:col-span-2">
+      <label className="flex min-h-[44px] cursor-pointer items-start gap-3 rounded-xl bg-bg p-3 sm:col-span-2">
         <input type="checkbox" className="mt-1 h-4 w-4 accent-[var(--accent)]" checked={value.verifyBeforeSubmit} onChange={(e) => set('verifyBeforeSubmit', e.target.checked)} />
         <span>
           <span className="block text-sm font-semibold text-ink">Verify before submitting</span>

@@ -28,7 +28,8 @@ export const fmtNum = (n: number) => new Intl.NumberFormat('en-US').format(n)
 
 export const TIER_NAMES = ['None', 'Bronze', 'Silver', 'Gold'] as const
 
-export const tierColor = (tier: number) => (tier >= 3 ? 'text-gold' : tier === 2 ? 'text-silver' : tier === 1 ? 'text-bronze' : 'text-subtle')
+/** Filled chip per tier: black text on the metal colour. */
+export const tierColor = (tier: number) => (tier >= 3 ? 'bg-gold text-ink' : tier === 2 ? 'bg-silver text-ink' : tier === 1 ? 'bg-bronze text-ink' : 'bg-bg text-muted')
 export const tierBorder = (tier: number) => (tier >= 3 ? 'border-gold/50' : tier === 2 ? 'border-silver/50' : tier === 1 ? 'border-bronze/50' : 'border-line')
 
 export const difficultyLabel = { easy: 'Easy', medium: 'Medium', hard: 'Hard' } as const

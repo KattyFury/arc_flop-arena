@@ -1,10 +1,34 @@
 /** @type {import('tailwindcss').Config} */
+// Sizes, radii and weights follow the nguyen0xhieu design system (Bento): type styles content 16, secondary 14,
+// label/note 13, header 20, page 32, display 56, hero 72; radii 20 (tiles), 10 (inner), pill.
 export default {
-  content: [
-    './index.html',
-    './src/**/*.{js,ts,jsx,tsx}',
-  ],
+  content: ['./index.html', './src/**/*.{js,ts,jsx,tsx}'],
   theme: {
+    fontSize: {
+      xs: ['13px', { lineHeight: '18px', letterSpacing: '0em' }],
+      sm: ['14px', { lineHeight: '20px', letterSpacing: '-0.006em' }],
+      btn: ['15px', { lineHeight: '20px', letterSpacing: '-0.006em' }],
+      base: ['16px', { lineHeight: '24px', letterSpacing: '-0.011em' }],
+      lg: ['20px', { lineHeight: '28px', letterSpacing: '-0.015em' }],
+      xl: ['20px', { lineHeight: '28px', letterSpacing: '-0.015em' }],
+      '2xl': ['32px', { lineHeight: '40px', letterSpacing: '-0.02em' }],
+      '3xl': ['32px', { lineHeight: '40px', letterSpacing: '-0.02em' }],
+      28: ['28px', { lineHeight: '32px', letterSpacing: '-0.03em' }],
+      '4xl': ['56px', { lineHeight: '60px', letterSpacing: '-0.03em' }],
+      '5xl': ['56px', { lineHeight: '60px', letterSpacing: '-0.03em' }],
+      '6xl': ['72px', { lineHeight: '76px', letterSpacing: '-0.035em' }],
+    },
+    borderRadius: {
+      none: '0',
+      DEFAULT: '10px',
+      sm: '10px',
+      md: '10px',
+      lg: '10px',
+      xl: '10px',
+      '2xl': '20px',
+      '3xl': '20px',
+      full: '9999px',
+    },
     extend: {
       colors: {
         bg: 'rgb(var(--bg-rgb) / <alpha-value>)',
@@ -27,9 +51,8 @@ export default {
         gold: '#ffd700',
       },
       fontFamily: {
-        sans: ['"DM Sans"', 'sans-serif'],
-        display: ['"Space Grotesk"', 'sans-serif'],
-        mono: ['"JetBrains Mono"', 'Menlo', 'monospace'],
+        sans: ['-apple-system', 'BlinkMacSystemFont', '"SF Pro Text"', 'system-ui', 'sans-serif'],
+        mono: ['ui-monospace', '"SF Mono"', 'Menlo', 'Consolas', 'monospace'],
       },
     },
   },

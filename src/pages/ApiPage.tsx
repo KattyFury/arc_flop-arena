@@ -42,7 +42,7 @@ function Keys() {
         </button>
       </div>
       {fresh ? (
-        <div className="rounded-lg border border-line p-3 text-sm">
+        <div className="rounded-lg bg-bg p-3 text-sm">
           <p className="mb-2 text-muted">Copy it now. It is shown only once.</p>
           <CopyText text={fresh} label="API key" />
         </div>
@@ -52,7 +52,7 @@ function Keys() {
         {(data?.keys ?? []).map((k) => (
           <li key={k.id} className="flex items-center justify-between gap-3 py-2 text-sm">
             <span>
-              <span className="font-medium text-ink">{k.name}</span> <span className="mono text-subtle">{k.prefix}…</span>
+              <span className="font-semibold text-ink">{k.name}</span> <span className="mono text-subtle">{k.prefix}…</span>
               <span className="ml-2 text-xs text-subtle">{k.lastUsedAt ? `used ${fmtAgo(k.lastUsedAt)}` : 'never used'}</span>
             </span>
             <button type="button" className="btn-ghost !min-h-[32px]" aria-label={`Delete ${k.name}`} onClick={() => void remove(k.id)}>
@@ -82,7 +82,7 @@ function AiPrompt() {
     <section className="card space-y-3 p-6">
       <h2 className="display text-xl font-semibold text-ink">Give it to your AI</h2>
       <p className="text-sm text-muted">Paste this into Claude Code, Codex or any AI agent, with your key in place of fa_YOUR_KEY. It reads the guide and does the work for you.</p>
-      <pre className="mono whitespace-pre-wrap rounded-lg border border-line p-3 text-xs text-ink">{prompt}</pre>
+      <pre className="mono whitespace-pre-wrap rounded-lg bg-bg p-3 text-xs text-ink">{prompt}</pre>
       <CopyText text={prompt} label="prompt for your AI" />
     </section>
   )
@@ -100,7 +100,7 @@ function Docs() {
         Base URL <span className="mono text-ink">{base}</span>. Send <span className="mono text-ink">Authorization: Bearer fa_…</span> with every call. JSON in, JSON out.
         Every model call is paid from your own FLOP wallet.
       </p>
-      <ul className="space-y-1.5 text-sm">
+      <ul className="space-y-2 text-sm">
         {ENDPOINTS.map(([m, p, d]) => (
           <li key={m + p}>
             <span className="mono mr-2 inline-block w-14 text-subtle">{m}</span>
@@ -108,7 +108,7 @@ function Docs() {
           </li>
         ))}
       </ul>
-      <pre className="mono overflow-x-auto rounded-lg border border-line p-3 text-xs text-ink">{create}</pre>
+      <pre className="mono overflow-x-auto rounded-lg bg-bg p-3 text-xs text-ink">{create}</pre>
     </section>
   )
 }

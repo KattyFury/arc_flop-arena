@@ -1,5 +1,10 @@
-import { Layout } from '@/components/Layout'
-import { EmptyState } from '@/components/ui'
+import { Download, House } from 'lucide-react'
+import { Layout, Shell } from '@/components/Layout'
+import { LangSwitch } from '@/lib/i18n'
+import { useConfig } from '@/lib/hooks'
+import Install from '@/pages/hub/Install'
+import Landing, { GITHUB } from '@/pages/hub/Landing'
+import { EmptyState, Spinner } from '@/components/ui'
 import { matchPath, Link, usePath } from '@/lib/router'
 import Admin from '@/pages/Admin'
 import AgentBuilder from '@/pages/AgentBuilder'
@@ -26,6 +31,10 @@ function Routes() {
   if (path === '/api') return <ApiPage />
   if (path === '/settings') return <Settings />
   if (path === '/admin') return <Admin />
+  return <NotFound />
+}
+
+function NotFound() {
   return (
     <EmptyState
       title="Page not found"
@@ -39,7 +48,39 @@ function Routes() {
   )
 }
 
+/** The public page (ARENA_MODE=landing): home and install guide only. */
+function HubApp() {
+  const path = usePath().replace(/\/+$/, '') || '/'
+  return (
+    <Shell
+      links={[
+        { to: '/', label: 'Home', icon: House },
+        { to: '/install', label: 'Install', icon: Download },
+      ]}
+      right={
+        <>
+          <LangSwitch />
+          <a className="link hidden px-2 sm:inline" href={GITHUB} target="_blank" rel="noopener noreferrer">
+            GitHub
+          </a>
+        </>
+      }
+    >
+      {path === '/' ? <Landing /> : path === '/install' ? <Install /> : <NotFound />}
+    </Shell>
+  )
+}
+
 export default function App() {
+  const { data } = useConfig()
+  if (!data) {
+    return (
+      <div className="grid min-h-dvh place-items-center">
+        <Spinner />
+      </div>
+    )
+  }
+  if (data.mode === 'landing') return <HubApp />
   return (
     <Layout>
       <Routes />

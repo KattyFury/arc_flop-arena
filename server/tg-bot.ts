@@ -1,7 +1,8 @@
 /** Telegram control: the owner steers their agents and wallet by chatting with their own bot (webhook). */
 import { timingSafeEqual } from 'node:crypto'
 import { parseLoop, startTestRun } from './actions'
-import { MAX_DAILY_CAP, MIN_DAILY_CAP, claimRefill, ensureWallet, spentToday, walletState } from './flop'
+import { MAX_DAILY_CAP, MAX_MAX_PER_CALL, MIN_DAILY_CAP, MIN_MAX_PER_CALL, claimRefill, ensureWallet, maxPerCallOf, spentToday, walletState } from './flop'
+import { settledCached } from './settlement'
 import { sendTelegram } from './notify'
 import { cancelAgentRuns, hooks, resumeOwner } from './queue'
 import { db, save, type AgentRec } from './store'
@@ -17,7 +18,8 @@ const HELP = `Commands (N = agent number from /agents)
 /set N steps|votes|verify|practice VALUE
 /prompt N TEXT  new system prompt
 /claim  ask the faucet for FLOP
-/cap X  daily FLOP cap`
+/cap X  daily FLOP cap
+/maxcall X  highest price per call you accept`
 
 const mine = (owner: string) =>
   Object.values(db().agents)
@@ -49,7 +51,8 @@ async function command(owner: string, text: string): Promise<string> {
       const waiting = Object.values(d.runs).filter((r) => r.owner === owner && r.status === 'paused_key').length
       return [
         `Wallet: ${ws.state}. ${ws.message}`,
-        `Balance ${flopStr(w.balance)} FLOP. Today ${flopStr(spentToday(w).flop)} of ${w.dailyCap} FLOP.`,
+        `Balance ${flopStr(w.balance)} FLOP. Today ${flopStr(spentToday(w).flop)} of ${w.dailyCap} FLOP. Burned in total ${flopStr(w.totals?.flop ?? 0)}.`,
+        `Settled on chain: ${settledCached(w.address) ? `${settledCached(w.address)!.count} sessions, ${flopStr(settledCached(w.address)!.flop)} FLOP` : "not known yet"}. Price limit ${maxPerCallOf(w)} per call.`,
         `Agents ${mine(owner).length}, running ${running}, waiting for FLOP ${waiting}.`,
       ].join('\n')
     }
@@ -115,6 +118,16 @@ async function command(owner: string, text: string): Promise<string> {
       save()
       if (walletState(owner).state === 'ok') resumeOwner(owner)
       return `Daily cap is now ${cap} FLOP.`
+    }
+    case '/maxcall': {
+      const w = await ensureWallet(owner)
+      const m = Number(args[0])
+      if (!Number.isFinite(m) || m < MIN_MAX_PER_CALL || m > MAX_MAX_PER_CALL) throw new Error(`The price limit must be ${MIN_MAX_PER_CALL}-${MAX_MAX_PER_CALL} FLOP per call.`)
+      w.maxPerCall = m
+      w.pausedUntil = 0
+      save()
+      if (walletState(owner).state === 'ok') resumeOwner(owner)
+      return `Price limit is now ${m} FLOP per call.`
     }
     default:
       return 'Unknown command. Send /help.'

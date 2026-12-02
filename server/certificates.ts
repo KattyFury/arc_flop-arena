@@ -4,7 +4,9 @@
  */
 import { buildTree, proofFor, type EvidenceLeaf } from '../src/lib/merkle'
 import { getAspect } from './aspects/math'
-import { certificateAddress, createEoaWallet, submitRecord, waitForTx } from './wallets'
+import { env } from './env'
+import { NETWORK } from './network'
+import { createEoaWallet } from './wallets'
 import { db, now, save, type CertRec } from './store'
 import { singleton } from './util'
 
@@ -51,6 +53,28 @@ export function onSolve(agentId: string) {
 
 const chain = singleton('chainLock', () => ({ busy: false }))
 
+/** Solved problems with what the hub needs to re-check them. */
+function hubLeaves(agentId: string) {
+  const d = db()
+  return verifiedLeaves(agentId).map((l) => {
+    const p = d.problems[l.problemId]
+    return { problemId: l.problemId, answer: l.answer, difficulty: p?.difficulty, seed: p?.seed }
+  })
+}
+
+async function claimAtHub(agent: string, agentId: string): Promise<{ txHash?: string; root: string; solves: number }> {
+  const hub = (env('ARENA_HUB_URL') || NETWORK.hub).replace(/\/+$/, '')
+  const r = await fetch(`${hub}/api/cert/claim`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ agent, leaves: hubLeaves(agentId) }),
+    signal: AbortSignal.timeout(150_000),
+  })
+  const j = (await r.json().catch(() => ({}))) as { txHash?: string; root?: string; solves?: number; error?: string }
+  if (!r.ok) throw new Error(j.error ?? `The certificate service answered ${r.status}`)
+  return { txHash: j.txHash, root: j.root ?? '', solves: j.solves ?? 0 }
+}
+
 /** Evidence snapshot for the agent's currently recorded root (for proofs). */
 export function evidenceFor(agentId: string) {
   const c = db().certs[agentId]
@@ -73,10 +97,6 @@ export async function processPending(): Promise<void> {
       if (c.status === 'failed' && (c.attempts >= 8 || now() - c.updatedAt < Math.min(2 ** c.attempts, 30) * 60_000)) continue
       const agent = d.agents[c.agentId]
       if (!agent) continue
-      if (!certificateAddress() || !d.settings.circle.verifierWalletId) {
-        c.error = 'Waiting for chain setup (verifier wallet and certificate address)'
-        continue
-      }
       try {
         if (!agent.wallet.address) {
           const w = await createEoaWallet(agent.name, agent.id)
@@ -96,18 +116,15 @@ export async function processPending(): Promise<void> {
           continue
         }
         const { root } = buildTree(leaves)
-        if (!c.txId) {
-          c.txId = await submitRecord(c.address, solves, root)
-          c.status = 'submitted'
-          c.root = root
-          c.snapshot = leaves
-          c.updatedAt = now()
-          save()
-        }
-        const res = await waitForTx(c.txId)
-        c.txHash = res.txHash
-        c.recordedTier = tierForSolves(c.snapshot?.length ?? solves)
-        c.recordedSolves = c.snapshot?.length ?? solves
+        c.status = 'submitted'
+        c.updatedAt = now()
+        save()
+        const res = await claimAtHub(c.address, c.agentId)
+        c.root = res.root || root
+        c.snapshot = leaves
+        c.txHash = res.txHash ?? c.txHash
+        c.recordedTier = tierForSolves(leaves.length)
+        c.recordedSolves = leaves.length
         c.status = 'idle'
         c.txId = undefined
         c.error = undefined

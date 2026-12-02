@@ -17,7 +17,10 @@
     "contracts:test": "forge test",
     "test:math": "bun run scripts/selftest.ts",
     "mock:gateway": "bun run scripts/mock-gateway.ts",
-    "test:e2e": "bun run scripts/e2e.ts"
+    "test:e2e": "bun run scripts/e2e.ts",
+    "test:hub": "bun run scripts/hub-test.ts",
+    "test:tg": "bun run scripts/tg-test.ts",
+    "test:i18n": "node scripts/i18n-check.mjs"
   },
   "dependencies": {
     "@circle-fin/adapter-viem-v2": "^1.19.2",

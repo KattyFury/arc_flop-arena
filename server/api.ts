@@ -2,6 +2,9 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { getAspect } from './aspects/math'
 import { DEFAULT_LOOP, clampInt, parseLoop, startTestRun } from './actions'
+import { NETWORK } from './network'
+import { refreshSettled, settledCached } from './settlement'
+import { setTelemetry, telemetryEnabled, telemetryPayload } from './telemetry'
 import { handleTelegramUpdate } from './tg-bot'
 import { connectTelegram, disconnectTelegram, sendTelegram } from './notify'
 import { createApiKey, createChallenge, isApiKeyRequest, isAdmin, requireAdmin, requireUser, sessionAddress, verifyChallenge } from './auth'
@@ -10,7 +13,7 @@ import { certificateAddress, circleConfigured, createEoaWallet, ensureVerifierWa
 import { env } from './env'
 import { HttpError, randomHex, readJson, send } from './util'
 import {
-  FlopError, LIMITS, MAX_DAILY_CAP, MIN_DAILY_CAP, MODEL, callCost, claimRefill, clearPauses, ensureWallet, exportWallet, importWallet,
+  FlopError, LIMITS, MAX_DAILY_CAP, MAX_MAX_PER_CALL, MIN_DAILY_CAP, MIN_MAX_PER_CALL, maxPerCallOf, MODEL, callCost, claimRefill, clearPauses, ensureWallet, exportWallet, importWallet,
   isModelSelectable, listModels, miner, minerHealth, paceWaitSeconds, refreshBalance, selftestView, spentToday, walletState,
 } from './flop'
 import { postBatch, revealClosed } from './problems'
@@ -64,6 +67,10 @@ function walletView(owner: string) {
     balanceAt: w?.balanceAt ?? 0,
     balanceError: w?.balanceError ?? null,
     dailyCap: w?.dailyCap ?? null,
+    maxPerCall: w ? maxPerCallOf(w) : null,
+    burnedTotal: w?.totals?.flop ?? 0,
+    callsTotal: w?.totals?.calls ?? 0,
+    settled: settledCached(w?.address),
     autoRefill: w?.autoRefill ?? true,
     today: w ? spentToday(w) : { calls: 0, failed: 0, flop: 0 },
     paceWaitSeconds: w ? paceWaitSeconds(w) : 0,
@@ -77,12 +84,15 @@ const on = (m: string, p: string, h: Handler) => routes.push([m, p, h])
 on('GET', '/api/health', () => ({ ok: true, time: now() }))
 
 on('GET', '/api/config', () => ({
+  mode: 'app',
+  hub: env('ARENA_HUB_URL') || NETWORK.hub,
+  arcExplorer: NETWORK.arcExplorer,
   chainId: 5042002,
   certificateAddress: certificateAddress() ?? null,
-  flop: { model: MODEL, minerEndpoint: miner().endpoint, callCost: callCost(), limits: LIMITS, minDailyCap: MIN_DAILY_CAP, maxDailyCap: MAX_DAILY_CAP },
+  flop: { model: MODEL, minerEndpoint: miner().endpoint, callCost: callCost(), limits: LIMITS, minDailyCap: MIN_DAILY_CAP, maxDailyCap: MAX_DAILY_CAP, minMaxPerCall: MIN_MAX_PER_CALL, maxMaxPerCall: MAX_MAX_PER_CALL },
   circleConfigured: circleConfigured(),
   signer: signerMode(),
-  verifierReady: Boolean(db().settings.circle.verifierWalletId),
+  verifierReady: true,
   verifierAddress: db().settings.circle.verifierAddress ?? null,
   tiers: getAspect('math').tiers,
   points: getAspect('math').points,
@@ -127,6 +137,17 @@ on('DELETE', '/api/me/keys/:id', (c) => {
   return { ok: true }
 })
 
+/** The anonymous counters (see server/telemetry.ts). Instance-wide, so only the admin of this instance may change it. */
+on('GET', '/api/admin/telemetry', (c) => {
+  requireAdmin(c.req)
+  return { enabled: telemetryEnabled(), payload: telemetryPayload(), forcedOff: env('ARENA_TELEMETRY') === 'off' }
+})
+on('PUT', '/api/admin/telemetry', (c) => {
+  requireAdmin(c.req)
+  setTelemetry(c.body.enabled === true)
+  return { enabled: telemetryEnabled() }
+})
+
 on('GET', '/api/me/telegram', (c) => {
   const t = db().users[requireWebSession(c)].telegram
   return { connected: Boolean(t), bot: t?.bot ?? null }
@@ -157,6 +178,7 @@ on('GET', '/api/me/wallet', async (c) => {
   const me = requireUser(c.req)
   const w = await ensureWallet(me)
   if (w.balance === undefined) void refreshBalance(me)
+  void refreshSettled(w.address)
   return walletView(me)
 })
 
@@ -176,6 +198,12 @@ on('PATCH', '/api/me/wallet', async (c) => {
     if (!Number.isFinite(cap) || cap < MIN_DAILY_CAP || cap > MAX_DAILY_CAP) throw new HttpError(400, `Daily cap must be ${MIN_DAILY_CAP}-${MAX_DAILY_CAP} FLOP`, 'bad_cap')
     w.dailyCap = cap
   }
+  if (c.body.maxPerCall !== undefined) {
+    const m = Number(c.body.maxPerCall)
+    if (!Number.isFinite(m) || m < MIN_MAX_PER_CALL || m > MAX_MAX_PER_CALL) throw new HttpError(400, `The price limit per call must be ${MIN_MAX_PER_CALL}-${MAX_MAX_PER_CALL} FLOP`, 'bad_max_per_call')
+    w.maxPerCall = m
+    w.pausedUntil = 0
+  }
   if (typeof c.body.autoRefill === 'boolean') w.autoRefill = c.body.autoRefill
   save()
   if (walletState(me).state === 'ok') resumeOwner(me)
@@ -192,14 +220,14 @@ on('POST', '/api/me/wallet/claim', async (c) => {
 
 /** The backup file lets the owner keep their wallet (and its testnet history) outside this server. */
 on('POST', '/api/me/wallet/export', async (c) => {
-  const me = requireUser(c.req)
+  const me = requireWebSession(c)
   const password = typeof c.body.password === 'string' ? c.body.password : ''
   if (password.length < 10) throw new HttpError(400, 'Use a backup password of at least 10 characters', 'weak_password')
   return { keystore: await exportWallet(me, password) }
 })
 
 on('POST', '/api/me/wallet/import', async (c) => {
-  const me = requireUser(c.req)
+  const me = requireWebSession(c)
   const mnemonic = typeof c.body.mnemonic === 'string' ? c.body.mnemonic.trim().replace(/\s+/g, ' ') : ''
   if (Object.values(db().runs).some((r) => r.owner === me && r.status === 'running')) throw new HttpError(409, 'An agent is running. Pause your agents and try again when the run ends.', 'busy')
   if (mnemonic) {

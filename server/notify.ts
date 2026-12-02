@@ -1,4 +1,6 @@
 /** Telegram notices to the agent's owner. Each owner brings their own bot (token from @BotFather). */
+import { callCost, ensureWallet, refreshBalance } from './flop'
+import { refreshSettled } from './settlement'
 import { db, now, save, type RunRec } from './store'
 import { decryptSecret, encryptSecret, randomHex } from './util'
 
@@ -70,6 +72,48 @@ export async function sendTelegram(owner: string, text: string): Promise<void> {
   } catch (e) {
     console.warn(`[telegram] notice to ${owner.slice(0, 8)} failed: ${(e as Error).message}`)
   }
+}
+
+const day = (t: number) => new Date(t).toISOString().slice(0, 10)
+const flop = (n: number | null | undefined) => (n == null ? '?' : String(Number(n.toFixed(3))))
+
+/** Once a day, shortly after 01:00 UTC: what was burned yesterday, what is left, what the chain settled. */
+export async function dailyReports(): Promise<void> {
+  const t = new Date(now())
+  if (t.getUTCHours() < 1) return
+  const today = day(now())
+  for (const u of Object.values(db().users)) {
+    const tg = u.telegram
+    if (!tg || tg.lastReportDay === today || !u.flop) continue
+    tg.lastReportDay = today
+    save()
+    const w = await ensureWallet(u.address)
+    const y = w.spend[day(now() - 86_400_000)] ?? { calls: 0, failed: 0, flop: 0 }
+    await refreshBalance(u.address)
+    const s = await refreshSettled(w.address)
+    await sendTelegram(
+      u.address,
+      [
+        `Daily report (UTC ${day(now() - 86_400_000)})`,
+        `Burned yesterday: ${flop(y.flop)} FLOP in ${y.calls} calls${y.failed ? ` (+${y.failed} failed)` : ''}`,
+        `Burned in total: ${flop(w.totals?.flop ?? 0)} FLOP`,
+        `Settled on chain: ${s ? `${s.count} sessions, ${flop(s.flop)} FLOP` : 'not known yet'}`,
+        `Balance: ${flop(w.balance)} FLOP`,
+      ].join('\n'),
+    )
+  }
+}
+
+/** The faucet could not refill an empty wallet: say so (at most every 6 hours). */
+export async function notifyFaucetBlocked(owner: string): Promise<void> {
+  const u = db().users[owner]
+  const w = u?.flop
+  if (!u?.telegram || !w || w.balance === undefined || w.balance >= callCost()) return
+  if (w.faucet.last?.outcome === 'accepted') return
+  if (now() - (u.telegram.lastFaucetNoticeAt ?? 0) < PAUSE_NOTICE_GAP) return
+  u.telegram.lastFaucetNoticeAt = now()
+  save()
+  await sendTelegram(owner, `Your wallet is empty and the faucet did not refill it: ${w.faucet.last?.text ?? 'no answer'}. Agents wait. Send FLOP to ${w.address} or try /claim later.`)
 }
 
 /** Called when a run ends. Practice runs and plain wrong answers stay quiet. */

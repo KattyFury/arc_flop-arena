@@ -1,32 +1,36 @@
+@import './ds/web.css';
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-/* Arc Dark: dense, live data. */
+/*
+ * nguyen0xhieu design system, Bento, product 0xhieu-xyz (yellow accent + black).
+ * Values come from ds/web.css (exported from 0xhieu/design/tokens.json). Canvas + white tiles,
+ * radii 20 / 10 / pill, weights 400 / 600 / 700. Tailwind colour channels below must match the hex values.
+ */
 :root {
-  --bg: #0d1b2f;
-  --bg-gradient: linear-gradient(180deg, #0d1b2f 0%, #0d1b2f 58%, #122d45 100%);
-  --surface: rgba(255, 255, 255, 0.07);
-  --surface-strong: rgba(255, 255, 255, 0.11);
-  --surface-muted: #1f2f44;
-  --ink: #f9faf3;
-  --ink-2: #e3ecf9;
-  --muted: #cbd5e1;
-  --subtle: #94a3b8;
-  --border: rgba(255, 255, 255, 0.12);
-  --border-strong: rgba(203, 219, 242, 0.55);
-  --accent: #acc6e9;
-  --accent-hover: #cbdbf2;
-  --success: #8dd89f;
-  --danger: #e86d7a;
-  --warn: #f2c879;
-  /* RGB channels so Tailwind opacity modifiers (bg-danger/10) work. Keep in sync with the hex values above. */
-  --bg-rgb: 13 27 47;
-  --surface-muted-rgb: 31 47 68;
-  --accent-rgb: 172 198 233;
-  --success-rgb: 141 216 159;
-  --danger-rgb: 232 109 122;
-  --warn-rgb: 242 200 121;
+  --bg: var(--ds-bento-canvas);
+  --surface: var(--ds-bento-tile);
+  --surface-strong: var(--ds-bento-canvas);
+  --ink: var(--ds-color-ink);
+  --ink-2: var(--ds-bento-dark-tile);
+  --muted: #525252;
+  --subtle: #525252;
+  --border: var(--ds-bento-hair);
+  --border-strong: var(--ds-bento-dark-tile);
+  --accent: #f5b301;
+  --accent-hover: #f5b301;
+  --success: var(--ds-color-green-text);
+  --danger: var(--ds-color-red-text);
+  --warn: var(--ds-color-yellow-text);
+  --link: var(--ds-color-blue);
+  /* RGB channels so Tailwind opacity modifiers work. Keep in sync with the hex values above. */
+  --bg-rgb: 232 232 230;
+  --surface-muted-rgb: 232 232 230;
+  --accent-rgb: 245 179 1;
+  --success-rgb: 11 122 69;
+  --danger-rgb: 196 43 63;
+  --warn-rgb: 138 95 0;
 }
 
 * {
@@ -34,59 +38,93 @@
 }
 
 html {
-  color-scheme: dark;
+  color-scheme: light;
 }
 
 body {
   margin: 0;
-  font-family: 'DM Sans', sans-serif;
+  font-family: var(--ds-font-web);
+  font-size: var(--ds-type-content-size);
+  line-height: var(--ds-type-content-line);
   min-height: 100dvh;
   color: var(--ink);
   background: var(--bg);
-  background-image: var(--bg-gradient);
-  background-attachment: fixed;
+  letter-spacing: var(--ds-type-content-tracking);
   -webkit-font-smoothing: antialiased;
 }
 
 .display {
-  font-family: 'Space Grotesk', sans-serif;
-  letter-spacing: -0.03em;
+  font-weight: 700;
+  letter-spacing: -0.02em;
 }
 .mono {
-  font-family: 'JetBrains Mono', Menlo, monospace;
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+}
+.tabular-nums,
+dd,
+td {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Links in black or grey text: bold blue, no underline. */
+a.link,
+.link {
+  color: var(--link);
+  font-weight: 700;
 }
 
 ::selection {
-  background: rgba(172, 198, 233, 0.35);
+  background: rgba(245, 179, 1, 0.45);
+}
+
+/* Plain box-shadow utilities (no Tailwind ring layers), straight from the design tokens. */
+@layer utilities {
+  .shadow-elev {
+    box-shadow: var(--ds-shadow-elev);
+  }
+  .shadow-bar {
+    box-shadow: 0 8px 24px -12px rgba(0, 0, 0, 0.56);
+  }
+}
+
+/* Inside the accent tile every text is black. */
+.card-strong .text-muted,
+.card-strong .text-subtle,
+.card-strong .text-ink-2 {
+  color: var(--ink);
 }
 
 @layer components {
   .card {
-    @apply rounded-2xl border border-line bg-surface backdrop-blur-md;
+    @apply rounded-2xl bg-surface shadow-elev;
   }
+  /* The one accent tile of a screen: black text on the accent. */
   .card-strong {
-    @apply rounded-2xl border border-line bg-surface-strong backdrop-blur-md;
+    @apply rounded-2xl bg-accent text-ink shadow-elev;
+  }
+  .card-dark {
+    @apply rounded-2xl bg-ink-2 text-white shadow-elev;
   }
   .btn {
-    @apply inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50 active:scale-[0.98];
+    @apply inline-flex min-h-[40px] items-center justify-center gap-2 rounded-xl px-4 text-btn font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink disabled:cursor-not-allowed disabled:bg-line disabled:text-muted active:scale-[0.98];
   }
   .btn-primary {
-    @apply btn bg-accent text-bg hover:bg-accent-hover;
+    @apply btn bg-ink-2 text-white hover:bg-accent hover:text-ink;
   }
   .btn-ghost {
-    @apply btn border border-line bg-transparent text-ink-2 hover:bg-surface;
+    @apply btn bg-bg text-ink hover:bg-accent;
   }
   .btn-danger {
-    @apply btn border border-danger/40 bg-transparent text-danger hover:bg-danger/10;
+    @apply btn bg-danger/10 text-danger hover:bg-danger/20;
   }
   .chip {
-    @apply inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1 text-xs font-medium text-ink-2;
+    @apply inline-flex items-center gap-2 rounded-xl bg-bg px-3 py-1 text-xs font-semibold text-ink;
   }
   .input {
-    @apply min-h-[44px] w-full rounded-xl border border-line bg-surface-muted/70 px-3 text-sm text-ink placeholder:text-subtle focus:border-border-strong focus:outline-none focus:ring-2 focus:ring-accent/40;
+    @apply min-h-[40px] w-full rounded-xl bg-bg px-3 text-base text-ink placeholder:text-subtle focus:outline-none focus:ring-2 focus:ring-ink;
   }
   .label {
-    @apply mb-1.5 block text-xs font-semibold uppercase tracking-[0.08em] text-subtle;
+    @apply mb-2 block text-xs font-semibold text-muted;
   }
 }
 

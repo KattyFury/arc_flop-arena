@@ -24,6 +24,10 @@ export const LIMITS = {
   runTimeoutMs: 100 * 60_000,
 }
 export const DEFAULT_DAILY_CAP = 10
+/** Highest price per call (escrow + fee). The standard call costs 0.1085. */
+export const DEFAULT_MAX_PER_CALL = 0.2
+export const MIN_MAX_PER_CALL = 0.11
+export const MAX_MAX_PER_CALL = 10
 export const MIN_DAILY_CAP = 0.5
 export const MAX_DAILY_CAP = 200
 const PAUSE_MS = 60 * 60_000
@@ -43,8 +47,12 @@ const pinned = (): MinerChoice | null => {
   const m = env('FLOP_MINER')
   return m ? { miner: m, endpoint: env('FLOP_MINER_ENDPOINT') || DEFAULT_MINER.endpoint } : null
 }
-export const miner = () => ({ ...(pinned() ?? picked.choice ?? DEFAULT_MINER), escrowFlop: ESCROW_FLOP })
-export const callCost = () => ESCROW_FLOP + FEE_FLOP
+export const miner = () => {
+  const c = pinned() ?? picked.choice ?? DEFAULT_MINER
+  return { ...c, escrowFlop: c.escrowFlop ?? ESCROW_FLOP }
+}
+export const callCost = () => miner().escrowFlop + FEE_FLOP
+export const maxPerCallOf = (w: { maxPerCall?: number }) => w.maxPerCall ?? DEFAULT_MAX_PER_CALL
 
 const round = (n: number) => Math.round(n * 1e6) / 1e6
 const today = () => new Date(now()).toISOString().slice(0, 10)
@@ -59,7 +67,7 @@ export const isModelSelectable = (id: string) => id === MODEL
 // ---- errors ----------------------------------------------------------------
 
 /** funds / cap / paused / selftest: nothing was paid, the run waits. call: a paid call failed, the run ends. */
-export type FlopErrorKind = 'funds' | 'cap' | 'paused' | 'selftest' | 'wallet' | 'call' | 'aborted'
+export type FlopErrorKind = 'price' | 'funds' | 'cap' | 'paused' | 'selftest' | 'wallet' | 'call' | 'aborted'
 
 export class FlopError extends Error {
   constructor(
@@ -70,7 +78,7 @@ export class FlopError extends Error {
   }
   /** The run did not fail; it should continue once the wallet can pay again. */
   get waits() {
-    return this.kind === 'funds' || this.kind === 'cap' || this.kind === 'paused' || this.kind === 'selftest' || this.kind === 'wallet'
+    return this.kind === 'price' || this.kind === 'funds' || this.kind === 'cap' || this.kind === 'paused' || this.kind === 'selftest' || this.kind === 'wallet'
   }
 }
 
@@ -91,6 +99,8 @@ async function newRecord(secret: chain.FlopSecret): Promise<FlopWalletRec> {
     enc: encryptSecret(JSON.stringify(secret)),
     createdAt: now(),
     dailyCap: DEFAULT_DAILY_CAP,
+    maxPerCall: DEFAULT_MAX_PER_CALL,
+    totals: { flop: 0, calls: 0, failed: 0 },
     autoRefill: true,
     spend: {},
     faucet: { grants: [] },
@@ -135,6 +145,8 @@ export async function importWallet(owner: string, secret: chain.FlopSecret): Pro
     if (old.address === rec.address) return old
     user.oldFlopWallets = [...(user.oldFlopWallets ?? []), { address: old.address, enc: old.enc }]
     rec.dailyCap = old.dailyCap
+    rec.maxPerCall = old.maxPerCall
+    rec.totals = old.totals
     rec.autoRefill = old.autoRefill
     rec.spend = old.spend
   }
@@ -171,6 +183,10 @@ function addSpend(w: FlopWalletRec, day: string, patch: { calls?: number; failed
   d.calls += patch.calls ?? 0
   d.failed += patch.failed ?? 0
   d.flop = round(Math.max(0, d.flop + (patch.flop ?? 0)))
+  const t = (w.totals ??= { flop: 0, calls: 0, failed: 0 })
+  t.flop = round(Math.max(0, t.flop + (patch.flop ?? 0)))
+  t.calls += patch.calls ?? 0
+  t.failed += patch.failed ?? 0
   for (const old of Object.keys(w.spend).sort().slice(0, -30)) delete w.spend[old]
   save()
 }
@@ -256,10 +272,14 @@ const gate = (id: string, max: number) => {
 const MINER_CHECK_MS = 10 * 60_000
 
 /** Picks a miner that still finishes jobs, checked for free, before any money moves. */
-async function requireLiveMiner() {
-  if (chain.isMock() || now() - picked.checkedAt < MINER_CHECK_MS) return
+async function requireLiveMiner(maxPerCall: number) {
+  const tooDear = (c: MinerChoice) => (c.escrowFlop ?? ESCROW_FLOP) + FEE_FLOP > maxPerCall + 1e-9
+  if (chain.isMock() || (now() - picked.checkedAt < MINER_CHECK_MS && !(picked.choice && tooDear(picked.choice)))) return
   const fixed = pinned()
-  const known = fixed ? [fixed] : [picked.choice ?? DEFAULT_MINER, DEFAULT_MINER, ...(await discoverMiners(ESCROW_FLOP))]
+  const affordable = (list: MinerChoice[]) => list.filter((c) => !tooDear(c))
+  const known = fixed
+    ? [fixed]
+    : affordable([picked.choice ?? DEFAULT_MINER, DEFAULT_MINER, ...(await discoverMiners(Math.max(0, maxPerCall - FEE_FLOP)))])
   let reason = 'No miner passed the check.'
   const unique = known.filter((c, i) => known.findIndex((k) => k.miner === c.miner) === i)
   // Miners that failed recently go last: another one is preferred, but the only one is still used.
@@ -274,6 +294,7 @@ async function requireLiveMiner() {
     }
     reason = verdict.reason
   }
+  if (!known.length) throw new FlopError('price', `No miner serves for ${maxPerCall} FLOP per call or less. Raise the limit on the wallet page, or wait.`)
   health.pausedUntil = now() + MINER_CHECK_MS
   health.reason = reason
   throw new FlopError('paused', reason)
@@ -290,22 +311,33 @@ async function paidCall(owner: string, req: { messages: ChatMsg[]; maxTokens: nu
   // A call that provably cost only network fees (the escrow came back) may be repeated once. Anything that
   // may have been paid is never repeated.
   for (let attempt = 0; ; attempt++) {
-    if (spentToday(w).flop + callCost() > w.dailyCap) throw new FlopError('cap', `Daily cap of ${w.dailyCap} FLOP reached`)
+    try {
+      await requireLiveMiner(maxPerCallOf(w))
+    } catch (e) {
+      if (e instanceof FlopError && e.kind === 'price') {
+        w.pausedUntil = now() + PAUSE_UNPAID_MS
+        w.pauseReason = e.message
+        save()
+      }
+      throw e
+    }
+    const cost = callCost()
+    if (cost > maxPerCallOf(w) + 1e-9) throw new FlopError('price', `A call costs ${round(cost)} FLOP, above your limit of ${maxPerCallOf(w)}.`)
+    if (spentToday(w).flop + cost > w.dailyCap) throw new FlopError('cap', `Daily cap of ${w.dailyCap} FLOP reached`)
     const before = await refreshBalance(owner)
     if (before === null) throw new FlopError('paused', `Could not read the wallet balance: ${w.balanceError}`)
-    if (before < callCost()) throw new FlopError('funds', `Wallet has ${round(before)} FLOP, one call needs ${round(callCost())}`)
-    await requireLiveMiner()
+    if (before < cost) throw new FlopError('funds', `Wallet has ${round(before)} FLOP, one call needs ${round(cost)}`)
 
     const day = today()
-    addSpend(w, day, { flop: callCost() }) // reserve first
+    addSpend(w, day, { flop: cost }) // reserve first
     const m = miner()
     // The real cost is what left the wallet. A refill landing mid-call would hide it, then the reservation stays.
     const settle = async (ok: boolean, timedOut = false) => {
       const after = await refreshBalance(owner)
       const diff = after === null ? -1 : before - after
       // A timed-out session can still settle later, so with no visible movement it keeps the full reservation.
-      const real = diff > 0 && diff <= callCost() * 2 ? diff : ok || timedOut ? callCost() : diff === 0 ? 0 : callCost()
-      addSpend(w, day, { flop: real - callCost(), calls: ok ? 1 : 0, failed: ok ? 0 : 1 })
+      const real = diff > 0 && diff <= cost * 2 ? diff : ok || timedOut ? cost : diff === 0 ? 0 : cost
+      addSpend(w, day, { flop: real - cost, calls: ok ? 1 : 0, failed: ok ? 0 : 1 })
       return { real: round(real), known: after !== null }
     }
     let channelId = ''
@@ -332,7 +364,7 @@ async function paidCall(owner: string, req: { messages: ChatMsg[]; maxTokens: nu
       const timedOut = /did not finish within/.test(message)
       const { real: paid, known } = await settle(false, timedOut)
       // Only fees left the wallet: the SDK got the escrow back, so nothing was bought.
-      const unpaid = known && !timedOut && paid < ESCROW_FLOP / 2
+      const unpaid = known && !timedOut && paid < m.escrowFlop / 2
       if (unpaid && attempt === 0 && !signal?.aborted) {
         console.warn(`[flop] call failed without payment, trying once more: ${message}`)
         continue
@@ -408,7 +440,7 @@ export const selftestView = () => db().settings.selftest ?? null
  */
 export async function ensureSelftest(owner: string, parse: (text: string) => Parsed, log?: (line: string) => void): Promise<void> {
   if (health.pausedUntil > now()) throw new FlopError('paused', health.reason)
-  await requireLiveMiner()
+  await requireLiveMiner(maxPerCallOf(await ensureWallet(owner)))
   const key = `${miner().miner}|${MODEL}`
   const fresh = () => {
     const s = db().settings.selftest

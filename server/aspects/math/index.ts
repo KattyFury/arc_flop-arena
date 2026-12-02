@@ -16,7 +16,7 @@ export const mathAspect: Aspect = {
     return canonical === answerKey ? { ok: true, canonical } : { ok: false, canonical, reason: 'wrong' }
   },
   points: { easy: 10, medium: 25, hard: 60 },
-  tiers: { bronze: 5, silver: 25, gold: 100 },
+  tiers: { bronze: 10, silver: 25, gold: 100 },
   batchShape: { easy: 6, medium: 4, hard: 2 },
 }
 

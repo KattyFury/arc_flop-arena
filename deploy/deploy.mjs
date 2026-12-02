@@ -1,4 +1,4 @@
-// Owner-only: ship the committed code to the VPS and (re)start the containers.
+// Owner-only: ship the committed code to the VPS and (re)start the containers (the public hub, ARENA_MODE=landing).
 // Reads VPS_* from <code root>/.secrets/keys.env (never printed, never in git).
 //   node deploy/deploy.mjs                → push HEAD, rebuild, restart
 //   node deploy/deploy.mjs --logs         → last 60 log lines
@@ -50,8 +50,16 @@ c.on('ready', async () => {
     await run(`mkdir -p ${DIR} && chmod 700 ${DIR}`)
     await run(`tar xzf - -C ${DIR}`, execFileSync('git', ['archive', '--format=tar.gz', 'HEAD'], { cwd: ROOT, maxBuffer: 1 << 28 }))
     console.log('✓ code')
+    // The VPS serves only the public hub: landing page, install scripts, counters, certificate service.
+    if (!keys.FLOP_ARENA_VERIFIER_KEY) throw new Error('FLOP_ARENA_VERIFIER_KEY is missing in keys.env (the hub needs it to write certificates)')
     await run(`cat > ${DIR}/.env && chmod 600 ${DIR}/.env`,
-      `APP_SECRET=${keys.FLOP_ARENA_APP_SECRET}\nADMIN_ADDRESSES=${keys.FLOP_ARENA_ADMIN_ADDRESSES ?? ''}\nTRUST_PROXY=${keys.FLOP_ARENA_TRUST_PROXY ?? 1}\nDOMAIN=${domain}\nPUBLIC_URL=https://${domain}\n${keys.FLOP_ARENA_BOT_OWNER ? `ARENA_BOT_TOKEN=${keys.FLOP_BOT}\nARENA_BOT_OWNER=${keys.FLOP_ARENA_BOT_OWNER}\nARENA_BOT_CHAT=${keys.EZWALLET_TELEGRAM_CHAT_ID ?? ''}\n` : ''}`)
+      `ARENA_MODE=landing
+APP_SECRET=${keys.FLOP_ARENA_APP_SECRET}
+HUB_VERIFIER_KEY=${keys.FLOP_ARENA_VERIFIER_KEY}
+TRUST_PROXY=${keys.FLOP_ARENA_TRUST_PROXY ?? 1}
+DOMAIN=${domain}
+PUBLIC_URL=https://${domain}
+`)
     console.log('✓ .env')
     await run(`${compose} up -d --build 2>&1 | tail -15 && sleep 20 && docker compose ps && docker compose logs --tail 8 app 2>&1`)
     console.log(`✓ https://${domain}`)

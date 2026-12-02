@@ -4,6 +4,7 @@
  */
 import { db, save } from '../server/store'
 import { encryptSecret } from '../server/util'
+import { dailyReports, notifyFaucetBlocked, notifyRun } from '../server/notify'
 import { handleTelegramUpdate } from '../server/tg-bot'
 
 const sent: string[] = []
@@ -45,8 +46,38 @@ check('/set votes clamps to 3', (await say('/set 1 votes 9')).includes('votes 3'
 check('/set verify on', (await say('/set 1 verify on')).includes('verify on') && d.agents.a_t1.loop.verifyBeforeSubmit)
 check('/prompt saves text', (await say('/prompt 1 Always check results with the calculator tool.')).includes('saved') && d.agents.a_t1.systemPrompt.startsWith('Always'))
 check('short /prompt is refused', (await say('/prompt 1 hi')).includes('10-4000'))
+check('/maxcall rejects nonsense', (await say('/maxcall 0.01')).includes('price limit must be'))
+check('/maxcall saves a value', (await say('/maxcall 0.3')).includes('0.3') && d.users[owner].flop?.maxPerCall === 0.3)
 check('/cap rejects nonsense', (await say('/cap 99999')).includes('Daily cap must be'))
 check('unknown agent is explained', (await say('/run 9')).includes('No such agent'))
 check('/status answers', (await say('/status')).includes('Agents 1'))
+// Notices the owner gets without asking
+const w = d.users[owner].flop!
+w.balance = 0
+w.faucet.last = { at: Date.now(), outcome: 'refused', text: 'The claim queue is full' }
+sent.length = 0
+await notifyFaucetBlocked(owner)
+check('an empty wallet with a refusing faucet is reported', sent.join('').includes('faucet did not refill') && sent.join('').includes('claim queue is full'), sent.join('|'))
+sent.length = 0
+await notifyFaucetBlocked(owner)
+check('the same notice is not repeated at once', sent.length === 0)
+w.spend[new Date(Date.now() - 86_400_000).toISOString().slice(0, 10)] = { calls: 4, failed: 1, flop: 0.44 }
+d.users[owner].telegram!.lastReportDay = undefined
+sent.length = 0
+await dailyReports()
+const hour = new Date().getUTCHours()
+check(
+  'the daily report lists burned, settled and balance',
+  hour < 1 ? sent.length === 0 : sent.join('').includes('Daily report') && sent.join('').includes('Burned yesterday: 0.44 FLOP in 4 calls') && sent.join('').includes('Settled on chain'),
+  sent.join('|').slice(0, 200),
+)
+sent.length = 0
+await dailyReports()
+check('the daily report is sent once per day', sent.length === 0)
+sent.length = 0
+notifyRun({ id: 'r1', agentId: 'a_t1', owner, kind: 'auto', status: 'done', correct: true, flop: 0.22, createdAt: 0, tokens: 0, trace: [] } as never)
+await new Promise((r) => setTimeout(r, 50))
+check('a solved problem is reported', sent.join('').includes('Alpha solved'), sent.join('|'))
+
 console.log(failures ? `\n${failures} check(s) failed` : '\nTelegram checks passed')
 process.exit(failures ? 1 : 0)

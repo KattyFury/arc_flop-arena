@@ -4,11 +4,11 @@ import type { RunView, TraceStep } from '@/lib/types'
 import { DifficultyChip, Spinner } from './ui'
 
 const OUTCOME: Record<string, { label: string; tone: string }> = {
-  correct: { label: 'Correct', tone: 'text-success border-success/40' },
-  wrong: { label: 'Wrong answer', tone: 'text-danger border-danger/40' },
-  malformed: { label: 'Malformed answer', tone: 'text-danger border-danger/40' },
-  no_answer: { label: 'No answer submitted', tone: 'text-warn border-warn/40' },
-  error: { label: 'Run failed', tone: 'text-danger border-danger/40' },
+  correct: { label: 'Correct', tone: 'text-success' },
+  wrong: { label: 'Wrong answer', tone: 'text-danger' },
+  malformed: { label: 'Malformed answer', tone: 'text-danger' },
+  no_answer: { label: 'No answer submitted', tone: 'text-warn' },
+  error: { label: 'Run failed', tone: 'text-danger' },
   closed: { label: 'Not counted', tone: 'text-subtle border-line' },
 }
 
@@ -23,10 +23,10 @@ function Step({ s }: { s: TraceStep }) {
   }
   if (s.kind === 'tool') {
     return (
-      <li className="ml-5 flex gap-2 rounded-lg border border-line bg-surface px-3 py-2">
-        <Wrench className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" aria-hidden />
+      <li className="ml-5 flex gap-2 rounded-lg bg-bg px-3 py-2">
+        <Wrench className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ink" aria-hidden />
         <div className="min-w-0 text-xs">
-          <span className="mono font-medium text-ink-2">{s.action}</span>
+          <span className="mono font-semibold text-ink-2">{s.action}</span>
           {s.input !== undefined ? <span className="mono ml-2 break-all text-subtle">{JSON.stringify(s.input)}</span> : null}
           <div className="mono mt-1 whitespace-pre-wrap break-words text-ink">{s.observation}</div>
         </div>
@@ -38,7 +38,7 @@ function Step({ s }: { s: TraceStep }) {
       <Cpu className="mt-1 h-3.5 w-3.5 shrink-0 text-subtle" aria-hidden />
       <div className="min-w-0 flex-1 text-sm">
         {s.thought ? <p className="text-pretty text-ink-2">{s.thought}</p> : <p className="mono whitespace-pre-wrap break-words text-xs text-muted">{s.text}</p>}
-        <div className="mt-1 flex flex-wrap gap-x-3 text-[11px] tabular-nums text-subtle">
+        <div className="mt-1 flex flex-wrap gap-x-3 text-xs tabular-nums text-subtle">
           {s.action ? <span className="mono">{s.action}</span> : null}
           {s.tokens ? <span>{s.tokens} tokens</span> : null}
           {s.ms ? <span>{(s.ms / 1000).toFixed(1)}s</span> : null}
@@ -55,7 +55,7 @@ export function TraceViewer({ run }: { run: RunView }) {
   return (
     <div className="space-y-4">
       {run.problem ? (
-        <div className="rounded-xl border border-line bg-surface-muted/50 p-3">
+        <div className="rounded-xl bg-bg p-3">
           <div className="flex items-center gap-2">
             <DifficultyChip d={run.problem.difficulty} />
             <span className="text-sm font-semibold text-ink">{run.problem.title}</span>
@@ -66,12 +66,12 @@ export function TraceViewer({ run }: { run: RunView }) {
 
       <div className="flex flex-wrap items-center gap-3 text-xs text-subtle">
         {live ? (
-          <span className="flex items-center gap-1.5 text-accent">
+          <span className="flex items-center gap-2 text-ink">
             <Spinner /> {run.status === 'queued' ? 'Waiting for a free slot' : 'Working'}
           </span>
         ) : null}
         {run.status === 'paused_key' ? (
-          <span className="flex items-center gap-1.5 text-warn">
+          <span className="flex items-center gap-2 text-warn">
             <PauseCircle className="h-4 w-4" aria-hidden /> Waiting until the FLOP wallet can pay
           </span>
         ) : null}

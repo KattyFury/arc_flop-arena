@@ -60,7 +60,7 @@ function Panel() {
           <h2 className="display text-lg font-semibold text-ink">Chain setup</h2>
           <dl className="mt-3 space-y-2 text-sm">
             <div className="flex justify-between gap-3"><dt className="text-subtle">Wallet signer</dt><dd className="text-ink">{c.signer === 'circle' ? 'Circle wallets' : 'Server-held testnet keys'}</dd></div>
-            <div className="flex justify-between gap-3"><dt className="text-subtle">Certificate contract</dt><dd className="mono text-xs text-ink-2">{c.certificateAddress ? <a className="text-accent" target="_blank" rel="noopener noreferrer" href={buildAddressExplorerUrl(5042002, c.certificateAddress)}>{c.certificateAddress.slice(0, 10)}...</a> : 'Not set'}</dd></div>
+            <div className="flex justify-between gap-3"><dt className="text-subtle">Certificate contract</dt><dd className="mono text-xs text-ink-2">{c.certificateAddress ? <a className="text-ink" target="_blank" rel="noopener noreferrer" href={buildAddressExplorerUrl(5042002, c.certificateAddress)}>{c.certificateAddress.slice(0, 10)}...</a> : 'Not set'}</dd></div>
             <div className="flex justify-between gap-3"><dt className="text-subtle">Verifier wallet</dt><dd className="mono text-xs text-ink-2">{c.verifierAddress ?? 'Not created'}</dd></div>
             <div className="flex justify-between gap-3"><dt className="text-subtle">Verifier USDC (gas)</dt><dd className="tabular-nums text-ink">{c.verifierUsdc ?? 'Unknown'}</dd></div>
           </dl>
@@ -94,7 +94,7 @@ function Panel() {
       </section>
 
       {cfg?.devTools ? (
-        <section className="card space-y-3 border-warn/40 p-5">
+        <section className="card space-y-3 p-5">
           <h2 className="display text-lg font-semibold text-warn">Dev tools (testnet only)</h2>
           <p className="text-xs text-muted">Credits verified solves without running a model, to test certificate minting. Turn off by unsetting ARENA_DEV_TOOLS.</p>
           <div className="flex flex-wrap gap-2">

@@ -3,10 +3,11 @@
  * No app state here. With FLOP_MOCK_URL set (tests only) the chain is simulated in memory
  * and replies come from the local mock gateway.
  */
+import { NETWORK } from './network'
 import { env } from './env'
 import { singleton } from './util'
 
-export const RPC = () => env('FLOP_RPC') || 'wss://testnet.flop.network'
+export const RPC = () => env('FLOP_RPC') || NETWORK.flopRpc
 export const GENESIS = '0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800'
 
 /** What is needed to rebuild a keypair. Stored encrypted. */

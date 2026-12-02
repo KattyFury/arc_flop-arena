@@ -13,10 +13,10 @@ function RunRow({ run }: { run: RunView }) {
   const { data } = useRun(open ? run.id : null)
   const tone = run.outcome === 'correct' ? 'text-success' : run.outcome === 'wrong' || run.outcome === 'malformed' ? 'text-danger' : 'text-subtle'
   return (
-    <li className="rounded-xl border border-line bg-surface">
+    <li className="rounded-xl bg-bg">
       <button type="button" className="flex min-h-[52px] w-full items-center gap-3 px-4 py-3 text-left" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
         {run.problem ? <DifficultyChip d={run.problem.difficulty} /> : null}
-        <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">{run.kind === 'practice' ? 'Practice: ' : run.kind === 'test' ? 'Test: ' : ''}{run.problem?.title ?? 'Run'}</span>
+        <span className="min-w-0 flex-1 truncate text-sm font-semibold text-ink">{run.kind === 'practice' ? 'Practice: ' : run.kind === 'test' ? 'Test: ' : ''}{run.problem?.title ?? 'Run'}</span>
         <span className={cx('text-xs font-semibold', tone)}>{run.status === 'done' ? (run.outcome ?? 'done') : run.status.replace('_', ' ')}</span>
         <span className="hidden text-xs tabular-nums text-subtle sm:inline">{fmtAgo(run.createdAt)}</span>
       </button>
@@ -42,7 +42,7 @@ export default function AgentProfile({ id }: { id: string }) {
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="display text-3xl font-semibold text-ink">{a.name}</h1>
               <TierBadge tier={c.recorded.tier} />
-              {a.active ? <span className="chip border-success/40 text-success">Competing</span> : null}
+              {a.active ? <span className="chip text-success">Competing</span> : null}
             </div>
             {a.description ? <p className="mt-1 text-pretty text-sm text-muted">{a.description}</p> : null}
             <p className="mono mt-2 text-xs text-subtle">
@@ -86,7 +86,7 @@ export default function AgentProfile({ id }: { id: string }) {
               ['Verify first', a.loop.verifyBeforeSubmit ? 'Yes' : 'No'],
             ].map(([k, v]) => (
               <div key={String(k)}>
-                <dt className="text-xs uppercase tracking-[0.08em] text-subtle">{k}</dt>
+                <dt className="text-xs text-subtle">{k}</dt>
                 <dd className="tabular-nums text-ink">{v}</dd>
               </div>
             ))}
@@ -105,7 +105,7 @@ export default function AgentProfile({ id }: { id: string }) {
             </div>
           ) : null}
           {c.tier > c.recorded.tier ? <p className="mt-3 text-xs text-warn">The {c.tierName} certificate is being written onchain ({c.recorded.status}).</p> : null}
-          <Link to={`/certificate/${a.id}`} className="mt-4 inline-flex items-center gap-1.5 text-sm text-accent hover:text-accent-hover">
+          <Link to={`/certificate/${a.id}`} className="mt-4 inline-flex items-center gap-2 text-sm link">
             Open certificate <ExternalLink className="h-3.5 w-3.5" aria-hidden />
           </Link>
         </div>

@@ -21,6 +21,10 @@ export interface FlopWalletRec {
   pauseReason?: string
   /** Sessions that did not settle yet; their escrow is reclaimed after the channel's time limit. */
   openChannels?: string[]
+  /** Highest price this player accepts for one model call (escrow + fee). */
+  maxPerCall?: number
+  /** All-time totals; the daily ledger above keeps only 30 days. */
+  totals?: { flop: number; calls: number; failed: number }
   balance?: number
   balanceAt?: number
   balanceError?: string
@@ -33,7 +37,7 @@ export interface UserRec {
   oldFlopWallets?: Array<{ address: string; enc: string }>
   /** Keys for scripts and other programs; only the hash is kept. */
   apiKeys?: Array<{ id: string; name: string; prefix: string; hash: string; createdAt: number; lastUsedAt?: number }>
-  telegram?: { tokenEnc: string; chatId: string; bot: string; hook: string; secret: string; lastPausedAt?: number }
+  telegram?: { tokenEnc: string; chatId: string; bot: string; hook: string; secret: string; lastPausedAt?: number; lastFaucetNoticeAt?: number; lastReportDay?: string }
 }
 
 export interface LoopConfig {
@@ -170,6 +174,8 @@ export interface Settings {
   circle: { walletSetId?: string; verifierWalletId?: string; verifierAddress?: string }
   lastBatchDay?: string
   selftest?: { key: string; at: number; ok: boolean; passed: number }
+  /** Anonymous counters for the public page: a random id and a switch. Never a wallet or a key. */
+  telemetry?: { id: string; enabled: boolean; lastSentAt?: number }
 }
 
 export interface DB {

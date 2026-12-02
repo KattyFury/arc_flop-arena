@@ -3,7 +3,9 @@
  * FLOP wallet health and refills, and certificate writes. Runs every 20 seconds.
  */
 import { processPending } from './certificates'
-import { createEoaWallet, ensureVerifierWallet, signerMode } from './wallets'
+import { createEoaWallet } from './wallets'
+import { dailyReports, notifyFaucetBlocked } from './notify'
+import { sendTelemetry } from './telemetry'
 import { getAspect } from './aspects/math'
 import type { Difficulty } from './aspects/types'
 import { claimRefill, ensureWallet, paceWaitSeconds, recoverEscrow, refreshBalance, walletState } from './flop'
@@ -105,7 +107,6 @@ function pruneRuns() {
 
 async function repairWallets() {
   // Server-held keys are free to create, so the verifier is created on first boot. Circle mode needs an explicit admin action.
-  if (signerMode() === 'local' && !db().settings.circle.verifierWalletId) await ensureVerifierWallet()
   for (const a of Object.values(db().agents)) {
     if (a.archived || a.wallet.address) continue
     try {
@@ -146,7 +147,10 @@ async function refill() {
     .map((o) => ({ o, w: d.users[o]?.flop }))
     .filter(({ w }) => w && w.autoRefill && w.balance !== undefined && w.balance < w.dailyCap && now() >= (w.faucet.nextAt ?? 0))
     .sort((a, b) => a.w!.balance! - b.w!.balance!)[0]
-  if (next) await claimRefill(next.o)
+  if (next) {
+    await claimRefill(next.o)
+    await notifyFaucetBlocked(next.o)
+  }
 }
 
 function background(flag: 'checking' | 'refilling', job: () => Promise<void>) {
@@ -172,6 +176,8 @@ export async function tick() {
     await repairWallets()
     background('checking', checkWallets)
     background('refilling', refill)
+    void sendTelemetry()
+    void dailyReports()
     pruneRuns()
   } catch (e) {
     console.error('[scheduler] tick failed:', (e as Error).message)

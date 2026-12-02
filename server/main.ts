@@ -9,6 +9,7 @@ import { createReadStream, existsSync, statSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { extname, join, resolve, sep } from 'node:path'
 import { handle } from './api'
+import { handleHub } from './hub'
 import { bindOwnerBot } from './notify'
 import { startScheduler } from './scheduler'
 import { flush } from './store'
@@ -23,6 +24,8 @@ const DIST = resolve(process.cwd(), 'dist')
 const TRUST_PROXY = process.env.TRUST_PROXY
 
 /** Writes and sign-ins allowed per client per minute. */
+/** ARENA_MODE=landing: the public page and services only (no wallets, no agents). */
+const LANDING = process.env.ARENA_MODE === 'landing'
 const WRITE_LIMIT = Number(process.env.ARENA_WRITE_LIMIT) || 40
 
 const TYPES: Record<string, string> = {
@@ -31,6 +34,9 @@ const TYPES: Record<string, string> = {
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.md': 'text/markdown; charset=utf-8',
+  '.sh': 'text/plain; charset=utf-8',
+  '.ps1': 'text/plain; charset=utf-8',
+  '.yml': 'text/plain; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -94,11 +100,13 @@ createServer((req, res) => {
     res.setHeader('content-type', 'application/json')
     return res.end(JSON.stringify({ error: 'Too many requests. Wait a minute.', code: 'rate_limited' }))
   }
-  void handle(req, res)
+  void (LANDING ? handleHub : handle)(req, res)
 }).listen(PORT, HOST, () => {
   console.log(`Flop Arena on http://${HOST}:${PORT}`)
-  startScheduler()
-  void bindOwnerBot()
+  if (!LANDING) {
+    startScheduler()
+    void bindOwnerBot()
+  }
 })
 
 // A dropped chain socket must not take every agent down.

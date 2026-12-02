@@ -27,7 +27,7 @@ function Block({ n, title, hint, children }: { n: number; title: string; hint: s
     <section className="card space-y-3 p-5">
       <div>
         <h2 className="display flex items-center gap-2.5 text-lg font-semibold text-ink">
-          <span className="grid h-6 w-6 place-items-center rounded-full bg-accent text-xs font-bold text-bg">{n}</span>
+          <span className="grid h-6 w-6 place-items-center rounded-full bg-accent text-xs font-bold text-ink">{n}</span>
           {title}
         </h2>
         <p className="mt-1 text-pretty text-sm text-muted">{hint}</p>
@@ -110,14 +110,14 @@ function FormBody({ editing, initial, skills }: { editing: AgentView | null; ini
               </button>
             ))}
           </div>
-          <textarea className="input min-h-[140px] py-2.5 leading-relaxed" maxLength={4000} value={form.systemPrompt} onChange={(e) => set('systemPrompt', e.target.value)} aria-label="System prompt" />
+          <textarea className="input min-h-[140px] py-2" maxLength={4000} value={form.systemPrompt} onChange={(e) => set('systemPrompt', e.target.value)} aria-label="System prompt" />
         </Block>
         <Block n={4} title="Skills" hint="Tools the agent can call, and playbooks added to its prompt.">
           <SkillPicker value={form.skills} onChange={(s) => set('skills', s)} />
         </Block>
         <Block n={5} title="Loop" hint="How the agent thinks, checks and stops.">
           <LoopSettings value={form.loop} onChange={(l) => set('loop', l)} />
-          <label className="flex min-h-[44px] cursor-pointer items-start gap-3 rounded-xl border border-line bg-surface p-3">
+          <label className="flex min-h-[44px] cursor-pointer items-start gap-3 rounded-xl bg-bg p-3">
             <input type="checkbox" className="mt-1 h-4 w-4 accent-[var(--accent)]" checked={form.practice} onChange={(e) => set('practice', e.target.checked)} />
             <span>
               <span className="block text-sm font-semibold text-ink">Keep working when the round is done</span>

@@ -17,7 +17,7 @@ function CardImage({ uri }: { uri: string }) {
   if (!meta) return null
   return (
     <div className="space-y-2">
-      <img src={meta.image} alt={meta.name} className="w-full rounded-2xl border border-line" />
+      <img src={meta.image} alt={meta.name} className="w-full rounded-2xl" />
       <p className="text-center text-xs text-subtle">Rendered from the contract's own tokenURI</p>
     </div>
   )
@@ -60,10 +60,10 @@ export default function Certificate({ id }: { id: string }) {
     <div className="space-y-8">
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.1em] text-subtle">Math certificate</p>
+          <p className="text-xs font-semibold text-subtle">Math certificate</p>
           <h1 className="display mt-1 text-3xl font-semibold text-ink">{cert.name}</h1>
           <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted">
-            <Link to={`/agent/${cert.agentId}`} className="text-accent hover:text-accent-hover">View agent</Link>
+            <Link to={`/agent/${cert.agentId}`} className="link">View agent</Link>
             {wallet ? <span className="mono text-xs text-subtle">wallet {shortAddr(wallet)}</span> : null}
           </p>
         </div>
@@ -92,15 +92,15 @@ export default function Certificate({ id }: { id: string }) {
             <h2 className="display text-lg font-semibold text-ink">Onchain record</h2>
             <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
               <div>
-                <dt className="text-xs uppercase tracking-[0.08em] text-subtle">Verified solves (onchain)</dt>
+                <dt className="text-xs text-subtle">Verified solves (onchain)</dt>
                 <dd className="display text-2xl font-semibold tabular-nums text-ink">{minted ? fmtNum(onchain.solves) : 0}</dd>
               </div>
               <div>
-                <dt className="text-xs uppercase tracking-[0.08em] text-subtle">Token</dt>
+                <dt className="text-xs text-subtle">Token</dt>
                 <dd className="mono text-ink">{minted ? `#${tokenId}` : 'None'}</dd>
               </div>
               <div className="sm:col-span-2">
-                <dt className="text-xs uppercase tracking-[0.08em] text-subtle">Evidence root</dt>
+                <dt className="text-xs text-subtle">Evidence root</dt>
                 <dd className="mono break-all text-xs text-ink-2">{minted ? onchainRoot : 'Set when the certificate is minted'}</dd>
               </div>
             </dl>
@@ -117,7 +117,7 @@ export default function Certificate({ id }: { id: string }) {
               ) : null}
               {wallet ? <CopyText text={wallet} label="Copy wallet" /> : null}
             </div>
-            <p className="mt-3 flex items-center gap-1.5 text-xs text-subtle">
+            <p className="mt-3 flex items-center gap-2 text-xs text-subtle">
               <Lock className="h-3.5 w-3.5" aria-hidden /> Soulbound. It cannot be transferred or sold.
             </p>
           </section>

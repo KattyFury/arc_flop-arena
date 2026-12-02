@@ -7,6 +7,7 @@
 import { initiateDeveloperControlledWalletsClient } from '@circle-fin/developer-controlled-wallets'
 import { waitForSuccessfulTransaction } from '../src/onchain-wait'
 import { circleApiKey, circleEntitySecret, env } from './env'
+import { NETWORK } from './network'
 import { db, save } from './store'
 import { singleton } from './util'
 
@@ -16,7 +17,7 @@ const BLOCKCHAIN = 'ARC-TESTNET' as const
 
 export const certificateAddress = (): `0x${string}` | undefined => {
   const a = env('VITE_MATH_CERTIFICATE_ADDRESS')
-  return a && /^0x[0-9a-fA-F]{40}$/.test(a) ? (a as `0x${string}`) : undefined
+  return a && /^0x[0-9a-fA-F]{40}$/.test(a) ? (a as `0x${string}`) : NETWORK.certificate
 }
 
 export const circleConfigured = () => Boolean(circleApiKey() && circleEntitySecret())

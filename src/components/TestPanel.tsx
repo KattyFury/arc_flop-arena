@@ -32,7 +32,7 @@ export function TestPanel({ agentId, dirty }: { agentId: string | null; dirty: b
   return (
     <div className="card-strong space-y-4 p-5">
       <div className="flex items-center gap-2">
-        <FlaskConical className="h-5 w-5 text-accent" aria-hidden />
+        <FlaskConical className="h-5 w-5 text-ink" aria-hidden />
         <h2 className="display text-lg font-semibold text-ink">Test run</h2>
       </div>
       <p className="text-pretty text-sm text-muted">Runs your saved agent on a fresh sample problem you can watch step by step. Test runs are not scored, but each step is paid with your FLOP and can take a few minutes.</p>

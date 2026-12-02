@@ -161,12 +161,21 @@ check('no agent exceeds 12 solves', board.every((r) => r.solves <= 12))
 const target = agents[0]
 const before = (await call<{ solves: number }>(`/api/agents/${target.id}/certificate`, null)).data.solves
 await call('/api/admin/post-batch', admin.token, 'POST', { durationMinutes: 30 })
-const forced = await call<{ added: number }>('/api/admin/dev/force-solve', admin.token, 'POST', { agentId: target.id, count: 8 })
+const forced = await call<{ added: number }>('/api/admin/dev/force-solve', admin.token, 'POST', { agentId: target.id, count: 12 })
 check('dev force-solve works', forced.status === 200 && forced.data.added > 0, JSON.stringify(forced.data))
 const cert = (await call<{ solves: number; tier: number; recorded: { status: string } }>(`/api/agents/${target.id}/certificate`, null)).data
 check('verified solves counted', cert.solves >= before + forced.data.added, `${cert.solves}`)
-check('Bronze earned at 5 solves', cert.tier >= 1, `tier ${cert.tier}`)
+check('Bronze earned at 10 solves', cert.tier >= 1, `tier ${cert.tier}`)
 check('certificate write queued or done', ['pending', 'submitted', 'idle', 'failed'].includes(cert.recorded.status), cert.recorded.status)
+// With a hub that has a verifier key (E2E_HUB=1): the certificate really lands on Arc Testnet.
+if (process.env.E2E_HUB) {
+  let rec = cert.recorded as { status: string; txHash: string | null; tier: number; error: string | null }
+  for (let i = 0; i < 40 && !(rec.status === 'idle' && rec.txHash); i++) {
+    await sleep(3000)
+    rec = (await call<{ recorded: typeof rec }>(`/api/agents/${target.id}/certificate`, null)).data.recorded
+  }
+  check('certificate was written on chain through the hub', rec.status === 'idle' && Boolean(rec.txHash) && rec.tier >= 1, JSON.stringify(rec))
+}
 
 // Close the round: keys are revealed and match the commitments
 const status = await call<{ queue: unknown }>('/api/admin/status', admin.token)
@@ -189,6 +198,15 @@ check('api key cannot create keys', (await call('/api/me/keys', made.data.key, '
 check('listing keys hides the secret', !JSON.stringify((await call('/api/me/keys', admin.token)).data).includes(made.data.key))
 await call(`/api/me/keys/${made.data.id}`, admin.token, 'DELETE')
 check('deleted api key is rejected', (await call('/api/agents', made.data.key)).status === 401)
+check('api key cannot export the wallet', (await call('/api/me/wallet/export', made.data.key, 'POST', { password: 'x'.repeat(12) })).status === 403)
+const wv = (await call<{ maxPerCall: number; burnedTotal: number }>('/api/me/wallet', admin.token)).data
+check('wallet has a price limit and a burned total', wv.maxPerCall === 0.2 && typeof wv.burnedTotal === 'number', JSON.stringify([wv.maxPerCall, wv.burnedTotal]))
+check('price limit can be changed', (await call('/api/me/wallet', admin.token, 'PATCH', { maxPerCall: 0.5 })).status === 200 && ((await call<{ maxPerCall: number }>('/api/me/wallet', admin.token)).data.maxPerCall === 0.5))
+check('absurd price limit is refused', (await call('/api/me/wallet', admin.token, 'PATCH', { maxPerCall: 0.01 })).status === 400)
+await call('/api/me/wallet', admin.token, 'PATCH', { maxPerCall: 0.2 })
+check('config says app mode', (await call<{ mode: string }>('/api/config', null)).data.mode === 'app')
+check('counters switch is for admins only', (await call('/api/admin/telemetry', null)).status === 401)
+check('admin sees the counters payload', (await call<{ payload: { agents: number } }>('/api/admin/telemetry', admin.token)).data.payload?.agents >= 0)
 check('telegram rejects a bad token', (await call('/api/me/telegram', admin.token, 'PUT', { token: 'nope' })).status === 400)
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll end-to-end checks passed')

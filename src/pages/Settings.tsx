@@ -11,11 +11,11 @@ import { useConfig } from '@/lib/hooks'
 import type { WalletView } from '@/lib/types'
 
 const STATE_COPY: Record<WalletView['state'], { label: string; tone: string }> = {
-  ok: { label: 'Ready', tone: 'text-success border-success/40' },
-  low: { label: 'Needs FLOP', tone: 'text-danger border-danger/40' },
-  capped: { label: 'Daily cap reached', tone: 'text-warn border-warn/40' },
-  paused: { label: 'Paused', tone: 'text-warn border-warn/40' },
-  missing: { label: 'No wallet', tone: 'text-subtle border-line' },
+  ok: { label: 'Ready', tone: 'text-success' },
+  low: { label: 'Needs FLOP', tone: 'text-danger' },
+  capped: { label: 'Daily cap reached', tone: 'text-warn' },
+  paused: { label: 'Paused', tone: 'text-warn' },
+  missing: { label: 'No wallet', tone: 'text-muted' },
 }
 
 const fmtFlop = (n: number | null | undefined) => (n === null || n === undefined ? 'Unknown' : `${Number(n.toFixed(3))} FLOP`)
@@ -51,7 +51,7 @@ function useAction() {
 function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div>
-      <dt className="text-xs uppercase tracking-[0.08em] text-subtle">{label}</dt>
+      <dt className="text-xs text-subtle">{label}</dt>
       <dd className="display text-xl font-semibold tabular-nums text-ink">{value}</dd>
     </div>
   )
@@ -66,7 +66,7 @@ function BalanceCard({ w }: { w: WalletView }) {
       <div className="flex items-start justify-between gap-3">
         <div>
           <h2 className="display flex items-center gap-2 text-xl font-semibold text-ink">
-            <Wallet className="h-5 w-5 text-accent" aria-hidden /> Your FLOP wallet
+            <Wallet className="h-5 w-5 text-ink" aria-hidden /> Your FLOP wallet
           </h2>
           <p className="mt-1 max-w-xl text-pretty text-sm text-muted">
             Every model call your agents make is paid from this FLOP testnet wallet to a miner, about {cfg ? cfg.flop.callCost.toFixed(3) : '0.11'} FLOP each. This is separate from the wallet you sign in with.
@@ -74,7 +74,7 @@ function BalanceCard({ w }: { w: WalletView }) {
         </div>
         <span className={cx('chip shrink-0', st.tone)}>{st.label}</span>
       </div>
-      {w.state !== 'ok' ? <p className="rounded-xl border border-line bg-surface-muted/60 p-3 text-sm text-muted">{w.message}</p> : null}
+      {w.state !== 'ok' ? <p className="rounded-xl bg-bg p-3 text-sm text-muted">{w.message}</p> : null}
       {w.address ? (
         <div className="space-y-2">
           <p className="mono break-all text-sm text-ink">{w.address}</p>
@@ -85,6 +85,8 @@ function BalanceCard({ w }: { w: WalletView }) {
         <Stat label="Balance" value={fmtFlop(w.balance)} />
         <Stat label="Spent today" value={fmtFlop(w.today.flop)} />
         <Stat label="Paid calls today" value={`${w.today.calls}${w.today.failed ? ` (+${w.today.failed} failed)` : ''}`} />
+        <Stat label="Burned in total" value={fmtFlop(w.burnedTotal)} />
+        <Stat label="Settled on chain" value={w.settled ? `${w.settled.count} ${w.settled.count === 1 ? 'session' : 'sessions'}, ${Number(w.settled.flop.toFixed(3))} FLOP` : 'Not known yet'} />
       </dl>
       {w.balanceError ? <p className="text-xs text-warn">Last balance check failed: {w.balanceError}</p> : null}
       {w.paceWaitSeconds > 0 && w.state === 'ok' ? <p className="text-xs text-subtle">Spending is spread over the day. Next scheduled call in about {Math.ceil(w.paceWaitSeconds / 60)} min.</p> : null}
@@ -100,22 +102,23 @@ function RefillCard({ w }: { w: WalletView }) {
   const { data: cfg } = useConfig()
   const { busy, error, run } = useAction()
   const [cap, setCap] = useState(String(w.dailyCap ?? 10))
+  const [price, setPrice] = useState(String(w.maxPerCall ?? 0.2))
   const patch = (body: object, message: string) => run('patch', async () => { await api('/api/me/wallet', { method: 'PATCH', body }); return message })
   return (
     <section className="card space-y-4 p-6">
       <h2 className="display text-lg font-semibold text-ink">Refill and budget</h2>
-      <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-line bg-surface p-3">
+      <label className="flex cursor-pointer items-start gap-3 rounded-xl bg-bg p-3">
         <input type="checkbox" className="mt-1 h-4 w-4 accent-[var(--accent)]" checked={w.autoRefill} disabled={busy !== null} onChange={(e) => void patch({ autoRefill: e.target.checked }, 'Saved')} />
         <span>
           <span className="block text-sm font-semibold text-ink">Claim from the FLOP faucet automatically</span>
-          <span className="block text-xs text-muted">While your agents are running. The faucet gives at most 10 FLOP per wallet in 24 hours, a new claim only after the last one was spent, and it also limits how many claims one internet address can make. This server may reach that limit when many players share it.</span>
+          <span className="block text-xs text-muted">While your agents are running. The faucet gives at most 10 FLOP per wallet in 24 hours, a new claim only after the last one was spent, and it also limits how many claims one internet address can make (3 per day). If the faucet says no, you get a Telegram message.</span>
         </span>
       </label>
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" className="btn-primary" disabled={busy !== null} onClick={() => void run('claim', async () => (await api<{ claimMessage: string }>('/api/me/wallet/claim', { method: 'POST', body: {} })).claimMessage)}>
           {busy === 'claim' ? <Spinner /> : null} Claim now
         </button>
-        <a className="inline-flex items-center gap-1.5 text-sm text-accent hover:text-accent-hover" href="https://faucet.flop.network" target="_blank" rel="noopener noreferrer">
+        <a className="inline-flex items-center gap-2 text-sm link" href="https://faucet.flop.network" target="_blank" rel="noopener noreferrer">
           Faucet website <ExternalLink className="h-3.5 w-3.5" aria-hidden />
         </a>
       </div>
@@ -130,6 +133,16 @@ function RefillCard({ w }: { w: WalletView }) {
             Save
           </button>
         </div>
+      </div>
+      <div>
+        <label className="label" htmlFor="price">Highest price per call (FLOP)</label>
+        <div className="flex gap-2">
+          <input id="price" className="input !w-32 tabular-nums" type="number" min={cfg?.flop.minMaxPerCall} max={cfg?.flop.maxMaxPerCall} step={0.05} value={price} onChange={(e) => setPrice(e.target.value)} />
+          <button type="button" className="btn-ghost" disabled={busy !== null || Number(price) === w.maxPerCall} onClick={() => void patch({ maxPerCall: Number(price) }, 'Saved')}>
+            Save
+          </button>
+        </div>
+        <p className="mt-1 text-xs text-muted">An agent never pays more than this for one model call (escrow plus fee). The usual price is about 0.11 FLOP. If no miner serves at this price, agents wait.</p>
       </div>
       {error ? <p className="text-sm text-danger">{error}</p> : null}
     </section>
@@ -212,6 +225,30 @@ function WalletCards() {
   )
 }
 
+function TelemetryCard() {
+  const qc = useQueryClient()
+  const { data } = useQuery({ queryKey: ['telemetry'], queryFn: () => api<{ enabled: boolean; forcedOff: boolean; payload: { agents: number; burned: number } }>('/api/admin/telemetry') })
+  if (!data) return null
+  const set = async (enabled: boolean) => {
+    await api('/api/admin/telemetry', { method: 'PUT', body: { enabled } })
+    await qc.invalidateQueries({ queryKey: ['telemetry'] })
+    toast.success('Saved')
+  }
+  return (
+    <section className="card space-y-3 p-6">
+      <h2 className="display text-xl font-semibold text-ink">Anonymous counters</h2>
+      <p className="text-sm text-muted">This install sends the hub three numbers once an hour: a random id, how many agents run, and how much FLOP was burned. Never a wallet, a key or a name. Turn it off any time.</p>
+      <label className="flex cursor-pointer items-center gap-3 text-sm text-ink">
+        <input type="checkbox" className="h-4 w-4 accent-[var(--accent)]" checked={data.enabled} disabled={data.forcedOff} onChange={(e) => void set(e.target.checked)} />
+        Send the anonymous counters
+      </label>
+      <p className="text-xs text-subtle">
+        The next message would contain: {data.payload.agents} agents, {Number(data.payload.burned.toFixed(3))} FLOP burned.
+      </p>
+    </section>
+  )
+}
+
 function TelegramCard() {
   const qc = useQueryClient()
   const { data } = useQuery({ queryKey: ['telegram'], queryFn: () => api<{ connected: boolean; bot: string | null }>('/api/me/telegram') })
@@ -234,7 +271,7 @@ function TelegramCard() {
   return (
     <section className="card space-y-4 p-6">
       <h2 className="display text-xl font-semibold text-ink">Telegram notices</h2>
-      <p className="text-sm text-muted">Control your agents from Telegram with your own bot: start and stop them, run a test, change settings, check the wallet. It also messages you when an agent solves a problem, a run fails, or the wallet cannot pay. Send /help to the bot for the commands.</p>
+      <p className="text-sm text-muted">Control your agents from Telegram with your own bot: start and stop them, run a test, change settings, check the wallet. It also messages you when an agent solves a problem, a run fails, or the wallet cannot pay, and sends a report every day. Send /help to the bot for the commands.</p>
       {data?.connected ? (
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <span className="text-success">Connected to @{data.bot}</span>
@@ -272,6 +309,7 @@ export default function Settings() {
         </div>
         <WalletCards />
         <TelegramCard />
+        {me?.isAdmin ? <TelemetryCard /> : null}
       </div>
     </RequireAuth>
   )

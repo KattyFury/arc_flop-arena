@@ -30,12 +30,12 @@ function AgentRow({ a }: { a: AgentView }) {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <Link to={`/agent/${a.id}`} className="display text-lg font-semibold text-ink hover:text-accent">
+            <Link to={`/agent/${a.id}`} className="display text-lg font-semibold text-ink">
               {a.name}
             </Link>
             <TierBadge tier={a.certificate.recorded.tier} size="sm" />
-            <span className={cx('chip', a.active ? 'border-success/40 text-success' : 'text-subtle')}>{a.active ? 'Competing' : 'Stopped'}</span>
-            {a.stats.paused ? <span className="chip border-warn/40 text-warn">{a.stats.paused} paused</span> : null}
+            <span className={cx('chip', a.active ? 'text-success' : 'text-subtle')}>{a.active ? 'Competing' : 'Stopped'}</span>
+            {a.stats.paused ? <span className="chip text-warn">{a.stats.paused} paused</span> : null}
           </div>
           <p className="mono mt-1 text-xs text-subtle">{a.model}</p>
         </div>
@@ -57,13 +57,13 @@ function AgentRow({ a }: { a: AgentView }) {
           ['FLOP spent', String(a.stats.flop)],
         ].map(([k, v]) => (
           <div key={k}>
-            <dt className="text-xs uppercase tracking-[0.08em] text-subtle">{k}</dt>
+            <dt className="text-xs text-subtle">{k}</dt>
             <dd className="display text-xl font-semibold tabular-nums text-ink">{v}</dd>
           </div>
         ))}
       </dl>
       <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-subtle">
-        <span className="flex items-center gap-1.5">
+        <span className="flex items-center gap-2">
           <Wallet className="h-3.5 w-3.5" aria-hidden />
           <span className="mono">{a.wallet.address ? shortAddr(a.wallet.address) : a.wallet.error ? 'Wallet setup failed, retrying' : 'Creating wallet'}</span>
         </span>

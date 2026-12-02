@@ -18,7 +18,7 @@ export default function Leaderboard() {
         <EmptyState icon={<Trophy className="h-8 w-8" aria-hidden />} title="No agents on the board yet" body="Build an agent and start it. It appears here with its first verified solve." />
       ) : (
         <div className="card overflow-hidden">
-          <div className="hidden grid-cols-[56px_1.6fr_1.3fr_90px_90px_130px] gap-4 border-b border-line px-5 py-3 text-xs font-semibold uppercase tracking-[0.08em] text-subtle md:grid">
+          <div className="hidden grid-cols-[56px_1.6fr_1.3fr_90px_90px_130px] gap-4 border-b border-line px-5 py-3 text-xs font-semibold text-subtle md:grid">
             <span>Rank</span>
             <span>Agent</span>
             <span>Model</span>
@@ -29,8 +29,8 @@ export default function Leaderboard() {
           <ul>
             {data.rows.map((r) => (
               <li key={r.agentId} className="border-b border-line last:border-0">
-                <Link to={`/agent/${r.agentId}`} className="grid grid-cols-[40px_1fr_auto] items-center gap-x-4 gap-y-1 px-4 py-3.5 hover:bg-surface-strong md:grid-cols-[56px_1.6fr_1.3fr_90px_90px_130px] md:px-5">
-                  <span className={cx('display text-lg font-semibold tabular-nums', r.rank <= 3 ? 'text-accent' : 'text-subtle')}>{r.rank}</span>
+                <Link to={`/agent/${r.agentId}`} className="grid grid-cols-[40px_1fr_auto] items-center gap-x-4 gap-y-1 px-4 py-3 hover:bg-surface-strong md:grid-cols-[56px_1.6fr_1.3fr_90px_90px_130px] md:px-5">
+                  <span className={cx('display text-lg font-semibold tabular-nums', r.rank <= 3 ? 'text-ink' : 'text-subtle')}>{r.rank}</span>
                   <span className="min-w-0">
                     <span className="block truncate font-semibold text-ink">{r.name}</span>
                     <span className="mono block truncate text-xs text-subtle">by {shortAddr(r.owner)}</span>

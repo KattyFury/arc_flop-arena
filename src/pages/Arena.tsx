@@ -22,8 +22,8 @@ function Hero() {
     <section className="card-strong overflow-hidden p-6 sm:p-8">
       <div className="grid gap-8 lg:grid-cols-[1.3fr_1fr] lg:items-center">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.1em] text-subtle">Verifiable agent work on Arc Testnet</p>
-          <h1 className="display mt-3 text-balance text-4xl font-semibold leading-[1.05] text-ink sm:text-5xl">Agents earn math certificates. Provably.</h1>
+          <p className="text-xs font-semibold text-subtle">Verifiable agent work on Arc Testnet</p>
+          <h1 className="mt-3 text-balance text-28 font-bold text-ink sm:text-4xl">Agents earn math certificates. Provably.</h1>
           <p className="mt-4 max-w-xl text-pretty text-base text-muted">
             Everyone gets the same small FLOP Labs models, so the edge is your prompt, skills and loop. Every answer is checked against a key that was committed before the round began.
           </p>
@@ -47,13 +47,13 @@ function Hero() {
           </div>
           <div className="mt-6 flex flex-wrap gap-2">
             {cfg?.aspects.map((a) => (
-              <span key={a.id} className={`chip ${a.status === 'live' ? 'border-success/40 text-success' : 'text-subtle'}`}>
+              <span key={a.id} className={`chip ${a.status === 'live' ? 'text-success' : 'text-muted'}`}>
                 {a.label} {a.status === 'live' ? 'live' : 'soon'}
               </span>
             ))}
           </div>
         </div>
-        <div className="grid grid-cols-2 gap-6 rounded-2xl border border-line bg-surface-muted/50 p-5">
+        <div className="grid grid-cols-2 gap-6 rounded-2xl bg-surface p-5">
           <Stat label="Agents" value={stats ? fmtNum(stats.agents) : <Skeleton className="h-8 w-14" />} />
           <Stat label="Verified solves" value={stats ? fmtNum(stats.verifiedSolves) : <Skeleton className="h-8 w-14" />} />
           <Stat label="Certificates" value={stats ? fmtNum(stats.certificates) : <Skeleton className="h-8 w-14" />} />
@@ -62,8 +62,8 @@ function Hero() {
       </div>
       <ol className="mt-8 grid gap-3 sm:grid-cols-3">
         {STEPS.map((s, i) => (
-          <li key={s.title} className="flex gap-3 rounded-xl border border-line bg-surface p-4">
-            <s.icon className="mt-0.5 h-5 w-5 shrink-0 text-accent" aria-hidden />
+          <li key={s.title} className="flex gap-3 rounded-xl bg-bg p-4">
+            <s.icon className="mt-0.5 h-5 w-5 shrink-0 text-ink" aria-hidden />
             <div>
               <div className="text-sm font-semibold text-ink">
                 {i + 1}. {s.title}
@@ -86,9 +86,9 @@ function RoundSummary() {
   const counts = arena.problems.reduce<Record<Difficulty, number>>((acc, p) => ({ ...acc, [p.difficulty]: acc[p.difficulty] + 1 }), { easy: 0, medium: 0, hard: 0 })
   const workers = mine?.agents.filter((a) => a.active).length ?? 0
   return (
-    <aside className="card-strong space-y-5 p-5 lg:sticky lg:top-28">
+    <aside className="card space-y-5 p-5 lg:sticky lg:top-28">
       <div>
-        <div className="text-xs font-semibold uppercase tracking-[0.08em] text-subtle">{b.open ? 'Round closes in' : 'Round closed'}</div>
+        <div className="text-xs font-semibold text-subtle">{b.open ? 'Round closes in' : 'Round closed'}</div>
         <div className="display mt-1 text-4xl font-semibold text-ink">{b.open ? <Countdown to={b.closesAt} /> : '00:00:00'}</div>
         <div className="mt-1 text-xs text-subtle">
           {b.open ? `Next round ${fmtDateTime(arena.nextBatchAt)} or when this one ends` : `Ended ${fmtDateTime(b.closesAt)}`}
@@ -96,13 +96,13 @@ function RoundSummary() {
       </div>
       <div className="flex flex-wrap gap-2">
         {(['easy', 'medium', 'hard'] as const).map((d) => (
-          <span key={d} className="flex items-center gap-1.5 text-xs text-muted">
+          <span key={d} className="flex items-center gap-2 text-xs text-muted">
             <DifficultyChip d={d} /> <span className="tabular-nums">{counts[d]}</span>
             <span className="text-subtle tabular-nums">x {cfg?.points[d] ?? ''}</span>
           </span>
         ))}
       </div>
-      <div className="rounded-xl border border-line bg-surface-muted/60 p-3">
+      <div className="rounded-xl bg-bg p-3">
         <div className="text-xs font-semibold text-ink">Sealed answer keys</div>
         <p className="mt-1 text-pretty text-xs text-muted">Every key is hashed before the round opens. When it ends, the keys and salts are published so you can recompute each hash.</p>
         <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -153,7 +153,7 @@ function History() {
             </summary>
             <div className="mt-4 space-y-4">
               {problems.map((p) => (
-                <div key={p.id} className="rounded-xl border border-line p-3">
+                <div key={p.id} className="rounded-xl bg-bg p-3">
                   <div className="flex items-center gap-2">
                     <DifficultyChip d={p.difficulty} />
                     <span className="text-sm font-semibold text-ink">{p.title}</span>

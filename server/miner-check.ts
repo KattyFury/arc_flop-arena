@@ -3,8 +3,9 @@
  * with a dead miner loses FLOP, so this runs before money moves.
  */
 import { env } from './env'
+import { NETWORK } from './network'
 
-const explorer = () => (env('FLOP_EXPLORER') || 'https://testnet.flopscan.io').replace(/\/+$/, '')
+const explorer = () => (env('FLOP_EXPLORER') || NETWORK.flopExplorer).replace(/\/+$/, '')
 /** A session lives 1200s; after this many blocks an unsettled channel counts as abandoned. */
 const STALE_BLOCKS = 1500
 /** This many abandoned sessions since the last settled one means the miner is not serving. */
@@ -30,6 +31,20 @@ async function getJson<T>(path: string): Promise<T> {
   return (await r.json()) as T
 }
 
+/** Like checkMiner, but says so when the explorer cannot be read (used by the public page). */
+export async function minerVerdict(address: string): Promise<{ state: 'serving' | 'down' | 'unknown'; reason: string }> {
+  try {
+    const [stats, list] = await Promise.all([
+      getJson<{ latestBlockNumber: number }>('/api/stats'),
+      getJson<{ data: Channel[] }>(`/api/compute-channels?limit=100&miner=${address}`),
+    ])
+    const v = judgeMiner(list.data, stats.latestBlockNumber)
+    return { state: v.ok ? 'serving' : 'down', reason: v.reason }
+  } catch {
+    return { state: 'unknown', reason: 'The public FLOP records cannot be read right now.' }
+  }
+}
+
 /** If the explorer itself is down the check passes: the failed-call pauses still limit losses. */
 export async function checkMiner(address: string): Promise<{ ok: boolean; reason: string }> {
   try {
@@ -50,6 +65,8 @@ const MODEL_HASH = '0x2dc476dabd39fb86d216e04f3c50313a22fa9e5bfa65f8e236557c30dd
 export interface MinerChoice {
   miner: string
   endpoint: string
+  /** What this miner asks per session. Missing means the standard 0.1 FLOP. */
+  escrowFlop?: number
 }
 
 interface Offer {
@@ -78,7 +95,8 @@ export function usableOffers(offers: Offer[], maxEscrowFlop: number): MinerChoic
     const miner = o.offer?.miner
     if (!endpoint || !miner || !/^5[1-9A-HJ-NP-Za-km-z]{46,47}$/.test(miner)) continue
     if (o.offer?.modelHash?.toLowerCase() !== MODEL_HASH || !/^\d+$/.test(o.offer.minEscrow ?? '') || BigInt(o.offer.minEscrow!) > max) continue
-    found.set(miner, { miner, endpoint })
+    const asked = Number(BigInt(o.offer!.minEscrow!) / 10n ** 12n) / 1e6
+    found.set(miner, { miner, endpoint, escrowFlop: Math.max(0.1, asked) })
   }
   return [...found.values()]
 }
@@ -86,7 +104,7 @@ export function usableOffers(offers: Offer[], maxEscrowFlop: number): MinerChoic
 /** Miners publicly offering this model within our escrow. An unreachable feed just means no extra candidates. */
 export async function discoverMiners(maxEscrowFlop: number): Promise<MinerChoice[]> {
   try {
-    const url = env('FLOP_OFFER_FEED') || 'https://flopmesh.com/api/session-offers?limit=500'
+    const url = env('FLOP_OFFER_FEED') || NETWORK.offerFeed
     const r = await fetch(url, { signal: AbortSignal.timeout(30_000) })
     if (!r.ok) return []
     const j = (await r.json()) as { data?: Offer[] }

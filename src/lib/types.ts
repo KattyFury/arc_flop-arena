@@ -9,6 +9,10 @@ export interface WalletView {
   balanceAt: number
   balanceError: string | null
   dailyCap: number | null
+  maxPerCall: number | null
+  burnedTotal: number
+  callsTotal: number
+  settled: { count: number; flop: number; at: number } | null
   autoRefill: boolean
   today: { calls: number; failed: number; flop: number }
   paceWaitSeconds: number
@@ -23,9 +27,12 @@ export interface Me {
 }
 
 export interface AppConfig {
+  mode: 'app' | 'landing'
+  hub: string
+  arcExplorer: string
   chainId: number
   certificateAddress: `0x${string}` | null
-  flop: { model: string; minerEndpoint: string; callCost: number; limits: { maxSteps: number; maxOutputTokens: number; maxTokensPerRun: number; callTimeoutMs: number; runTimeoutMs: number }; minDailyCap: number; maxDailyCap: number }
+  flop: { model: string; minerEndpoint: string; callCost: number; limits: { maxSteps: number; maxOutputTokens: number; maxTokensPerRun: number; callTimeoutMs: number; runTimeoutMs: number }; minDailyCap: number; maxDailyCap: number; minMaxPerCall: number; maxMaxPerCall: number }
   circleConfigured: boolean
   signer: 'circle' | 'local'
   verifierReady: boolean

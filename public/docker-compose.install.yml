@@ -1,0 +1,24 @@
+# FLOP Arena for your own machine. Used by install.sh / install.ps1. Settings live in the .env next to this file.
+name: flop-arena
+services:
+  app:
+    # Built on your machine from the public source code (the first build takes a few minutes).
+    build: https://github.com/KattyFury/arc_flop-arena.git#main
+    image: flop-arena:local
+    restart: unless-stopped
+    ports:
+      # Only this computer can open it. On a server, use an SSH tunnel.
+      - "127.0.0.1:${ARENA_PORT:-8787}:8787"
+    environment:
+      APP_SECRET: ${APP_SECRET:?run the installer first}
+      # Set to off to send no anonymous counters to the public page.
+      ARENA_TELEMETRY: ${ARENA_TELEMETRY:-on}
+    volumes:
+      - arena-data:/app/.data
+    mem_limit: 1g
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "3"
+volumes:
+  arena-data:

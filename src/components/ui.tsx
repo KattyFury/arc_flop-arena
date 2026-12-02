@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { AlertTriangle, Award, Loader2 } from 'lucide-react'
-import { cx, difficultyLabel, fmtCountdown, tierBorder, tierColor, TIER_NAMES } from '@/lib/format'
+import { cx, difficultyLabel, fmtCountdown, tierColor, TIER_NAMES } from '@/lib/format'
 import { useNow } from '@/lib/useNow'
 import type { Difficulty } from '@/lib/types'
 
@@ -10,7 +10,7 @@ export function Spinner({ className }: { className?: string }) {
 
 export function TierBadge({ tier, size = 'md' }: { tier: number; size?: 'sm' | 'md' }) {
   return (
-    <span className={cx('inline-flex items-center gap-1.5 rounded-full border bg-surface font-semibold', tierBorder(tier), tierColor(tier), size === 'sm' ? 'px-2 py-0.5 text-[11px]' : 'px-2.5 py-1 text-xs')}>
+    <span className={cx('inline-flex items-center gap-2 rounded-xl font-semibold', tierColor(tier), size === 'sm' ? 'px-2 py-0.5 text-xs' : 'px-2.5 py-1 text-xs')}>
       <Award className={size === 'sm' ? 'h-3 w-3' : 'h-3.5 w-3.5'} aria-hidden />
       {tier > 0 ? TIER_NAMES[tier] : 'No certificate'}
     </span>
@@ -18,19 +18,19 @@ export function TierBadge({ tier, size = 'md' }: { tier: number; size?: 'sm' | '
 }
 
 const diffStyle: Record<Difficulty, string> = {
-  easy: 'text-success border-success/30',
-  medium: 'text-warn border-warn/30',
-  hard: 'text-danger border-danger/30',
+  easy: 'text-success',
+  medium: 'text-warn',
+  hard: 'text-danger',
 }
 
 export function DifficultyChip({ d }: { d: Difficulty }) {
-  return <span className={cx('rounded-full border bg-surface px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.06em]', diffStyle[d])}>{difficultyLabel[d]}</span>
+  return <span className={cx('rounded-xl bg-bg px-2 py-0.5 text-xs font-semibold', diffStyle[d])}>{difficultyLabel[d]}</span>
 }
 
 export function Stat({ label, value, sub }: { label: string; value: ReactNode; sub?: ReactNode }) {
   return (
     <div className="min-w-0">
-      <div className="text-xs font-semibold uppercase tracking-[0.08em] text-subtle">{label}</div>
+      <div className="text-xs font-semibold text-muted">{label}</div>
       <div className="display mt-1 text-2xl font-semibold tabular-nums text-ink sm:text-3xl">{value}</div>
       {sub ? <div className="mt-0.5 text-xs text-subtle">{sub}</div> : null}
     </div>
@@ -49,9 +49,9 @@ export function EmptyState({ icon, title, body, action }: { icon?: ReactNode; ti
 }
 
 export function Notice({ tone = 'warn', title, children, action }: { tone?: 'warn' | 'danger' | 'info'; title: string; children?: ReactNode; action?: ReactNode }) {
-  const color = tone === 'danger' ? 'border-danger/40 text-danger' : tone === 'info' ? 'border-accent/40 text-accent' : 'border-warn/40 text-warn'
+  const color = tone === 'danger' ? 'bg-[var(--ds-color-red-soft)] text-danger' : tone === 'info' ? 'bg-surface text-ink' : 'bg-[var(--ds-color-yellow-soft)] text-warn'
   return (
-    <div className={cx('flex flex-wrap items-start gap-3 rounded-2xl border bg-surface px-4 py-3', color)} role="status">
+    <div className={cx('flex flex-wrap items-start gap-3 rounded-2xl px-4 py-3 shadow-elev', color)} role="status">
       <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
       <div className="min-w-0 flex-1">
         <div className="text-sm font-semibold">{title}</div>
