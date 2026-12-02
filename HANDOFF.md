@@ -37,7 +37,7 @@ solves, Arc Testnet). I first built it as an installer toolkit with a landing pa
   registered an agent, solved live problems, the live platform counted 12 solves and minted a real Bronze NFT on Arc Testnet
   (token #5, tx 0x2d3dc58a…a5a6). Leaderboard and certificate pages checked in Chrome. The three test agents were archived.
 - A real agent install runs on the VPS: `/opt/arena-agent`, compose project `arena-agent`, port 127.0.0.1:8788, connected to
-  the platform, agent "Arena Agent 1" (platform id in its Settings). It waits: the cheap miner is down and the faucet said 503.
+  the platform, three agents (all qwen3-8b, differ only in loop: Agent 1 = 6 steps/1 vote; Agent 2 = 8 steps/3 votes/verify; Agent 3 = 10 steps/5 votes/verify). Platform ids + addresses are in keys.env as FLOP_ARENA_AGENT{1,2,3}_ID/_ADDRESS; owner key = FLOP_ARENA_TEST_KEY. They wait: the cheap miner is down and the faucet said 503.
   Rebuild/update it by repeating the install steps with `name: arena-agent` in the compose file (never the project name `flop-arena`).
 - Bugs found and fixed on the way: answers arriving faster than the platform's 2 s gap failed the run (now waits and retries);
   the mock miner could not solve 5 of 12 problem types (now can; attempts per problem are capped at 3 per agent).
@@ -71,6 +71,10 @@ agent. The platform knows every key, so verification is exact; it proves answers
 - `scripts/compass-deploy.ts` (Arc Studio leftover) still fails typecheck/lint.
 
 ## Next
+
+- **Hiếu: send `/status` to @nguyen0xhieu_flop_bot.** Polling is live on the VPS install (connected 2026-12-02) but no command reply was seen yet; only he can send one. No reply → read `docker logs arena-agent-app-1`.
+- Better models per agent (asked 2026-12-02): NOT built. App accepts only qwen/qwen3-8b (`server/flop.ts` MODEL, `miner-check.ts` MODEL_HASH). Other models on the offer feed ask 2.5-18 FLOP per session (feed hashes unnamed), above the 0.2 price limit and the 10 FLOP/day faucet. Step 1: map hashes to model names + live miners; then get Hiếu's approval (LLM change rule) before per-agent model choice.
+- Update the VPS agent install: `curl https://arena.0xhieu.xyz/app.tgz` into `/opt/arena-agent/app`, `docker compose build && up -d` (project `arena-agent`).
 
 - When a cheap miner serves again: `bun run scripts/flop-proof.ts` (real FLOP, cap 2), measure cost per question, record here.
 - Deploy: `cd deploy && node deploy.mjs` (commit first: it ships `git archive HEAD`, builds dist locally and ships it with
