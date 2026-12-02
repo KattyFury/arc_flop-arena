@@ -67,7 +67,7 @@ agent. The platform knows every key, so verification is exact; it proves answers
 - Production platform data starts empty (the old volume is gone). Rounds: 12 problems/day, 24 h, keys revealed at close.
 - Repo is public (secret scan of all history: no keys; an old HANDOFF revision mentions the VPS IP sslip URL).
 - The old multi-user data on the VPS (your test account and agents) is gone with the volume. Your Telegram bot
-  `@nguyen0xhieu_flop_bot`: installs now long-poll Telegram (no webhook, no public URL). Connected on the VPS agent install 2026-12-02.
+  `@nguyen0xhieu_flop_bot`: installs now long-poll Telegram (no webhook, no public URL). It was connected to the VPS agent install briefly, then DISCONNECTED the same day: the bot now serves `floplabs_build/floplans_chat` (one poller per token). Agents are not controllable by Telegram until a second bot is connected.
 - `scripts/compass-deploy.ts` (Arc Studio leftover) still fails typecheck/lint.
 
 ## Next
