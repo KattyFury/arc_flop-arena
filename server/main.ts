@@ -11,6 +11,7 @@ import { extname, join, resolve, sep } from 'node:path'
 import { handle } from './api'
 import { handleHub } from './hub'
 import { bindOwnerBot } from './notify'
+import { startTelegramPolling } from './tg-bot'
 import { startHubScheduler, startScheduler } from './scheduler'
 import { flush } from './store'
 
@@ -50,7 +51,6 @@ const hits = new Map<string, { at: number; n: number }>()
 function limited(req: IncomingMessage): boolean {
   const header = TRUST_PROXY === 'cloudflare' ? req.headers['cf-connecting-ip'] : TRUST_PROXY === '1' ? req.headers['x-forwarded-for'] : undefined
   const ip = String(header ?? req.socket.remoteAddress ?? '').split(',').pop()!.trim()
-  if (req.url?.startsWith('/api/telegram/')) return false // Telegram's shared IPs; the path is secret
   const write = req.method !== 'GET' || req.url?.startsWith('/api/auth/')
   const key = `${write ? 'w' : 'r'}:${ip}`
   const t = Date.now()
@@ -106,7 +106,7 @@ createServer((req, res) => {
   if (LANDING) startHubScheduler()
   else {
     startScheduler()
-    void bindOwnerBot()
+    void bindOwnerBot().then(startTelegramPolling)
   }
 })
 

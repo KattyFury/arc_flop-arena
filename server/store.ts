@@ -39,7 +39,7 @@ export interface UserRec {
   apiKeys?: Array<{ id: string; name: string; prefix: string; hash: string; createdAt: number; lastUsedAt?: number }>
   /** The player's key on the platform (fa_..., encrypted) and the address it belongs to. */
   hub?: { keyEnc: string; address: string }
-  telegram?: { tokenEnc: string; chatId: string; bot: string; hook: string; secret: string; lastPausedAt?: number; lastFaucetNoticeAt?: number; lastReportDay?: string }
+  telegram?: { tokenEnc: string; chatId: string; bot: string; offset?: number; lastPausedAt?: number; lastFaucetNoticeAt?: number; lastReportDay?: string }
 }
 
 export interface LoopConfig {

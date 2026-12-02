@@ -1,12 +1,11 @@
-/** Telegram control: the owner steers their agents and wallet by chatting with their own bot (webhook). */
-import { timingSafeEqual } from 'node:crypto'
+/** Telegram control: the owner steers their agents and wallet by chatting with their own bot (long polling, no public address needed). */
 import { parseLoop, startTestRun } from './actions'
 import { MAX_DAILY_CAP, MAX_MAX_PER_CALL, MIN_DAILY_CAP, MIN_MAX_PER_CALL, claimRefill, ensureWallet, maxPerCallOf, spentToday, walletState } from './flop'
 import { settledCached } from './settlement'
-import { sendTelegram } from './notify'
+import { sendTelegram, tg } from './notify'
 import { cancelAgentRuns, hooks, resumeOwner } from './queue'
 import { db, save, type AgentRec } from './store'
-import { HttpError } from './util'
+import { HttpError, decryptSecret } from './util'
 
 const HELP = `Commands (N = agent number from /agents)
 /status  wallet and what is running
@@ -134,21 +133,47 @@ async function command(owner: string, text: string): Promise<string> {
   }
 }
 
-/** Entry point for POST /api/telegram/:hook. Only the secret path, the secret header and the saved chat are accepted. */
-export async function handleTelegramUpdate(hook: string, secretHeader: string | undefined, update: any): Promise<{ ok: true }> {
-  const owner = Object.values(db().users).find((u) => u.telegram?.hook === hook)
-  const t = owner?.telegram
-  const a = Buffer.from(secretHeader ?? '')
-  const b = Buffer.from(t?.secret ?? '')
-  if (!owner || !t || a.length !== b.length || !timingSafeEqual(a, b)) throw new HttpError(404, 'Not found', 'not_found')
+/** One incoming Telegram update from an owner's own chat. */
+export async function handleTelegramUpdate(owner: string, update: any): Promise<void> {
+  const t = db().users[owner]?.telegram
   const msg = update?.message
-  if (!msg?.text || String(msg.chat?.id) !== t.chatId) return { ok: true }
+  if (!t || !msg?.text || String(msg.chat?.id) !== t.chatId) return
   let reply: string
   try {
-    reply = await command(owner.address, String(msg.text).slice(0, 4500))
+    reply = await command(owner, String(msg.text).slice(0, 4500))
   } catch (e) {
     reply = e instanceof HttpError || e instanceof Error ? e.message : 'Something went wrong.'
   }
-  await sendTelegram(owner.address, reply.slice(0, 3500))
-  return { ok: true }
+  await sendTelegram(owner, reply.slice(0, 3500)).catch(() => {})
+}
+
+const polling = new Set<string>()
+
+async function pollOwner(owner: string) {
+  polling.add(owner)
+  let wait = 2000
+  while (db().users[owner]?.telegram) {
+    const t = db().users[owner].telegram!
+    try {
+      const updates = await tg<Array<{ update_id: number }>>(decryptSecret(t.tokenEnc), 'getUpdates', { offset: t.offset, timeout: 25, allowed_updates: ['message'] }, 40_000)
+      wait = 2000
+      for (const u of updates) {
+        t.offset = u.update_id + 1
+        save()
+        await handleTelegramUpdate(owner, u)
+      }
+    } catch (e) {
+      if (/webhook/i.test((e as Error).message)) await tg(decryptSecret(t.tokenEnc), 'deleteWebhook').catch(() => {})
+      await new Promise((r) => setTimeout(r, wait))
+      wait = Math.min(wait * 2, 60_000)
+    }
+  }
+  polling.delete(owner)
+}
+
+/** Long-polls Telegram for every owner with a bot (new connections are picked up within 5 s). */
+export function startTelegramPolling() {
+  setInterval(() => {
+    for (const [owner, u] of Object.entries(db().users)) if (u.telegram && !polling.has(owner)) void pollOwner(owner)
+  }, 5000).unref?.()
 }

@@ -2,17 +2,17 @@
 import { callCost, ensureWallet, refreshBalance } from './flop'
 import { refreshSettled } from './settlement'
 import { db, now, save, type RunRec } from './store'
-import { decryptSecret, encryptSecret, randomHex } from './util'
+import { decryptSecret, encryptSecret } from './util'
 
 const API = 'https://api.telegram.org'
 const PAUSE_NOTICE_GAP = 6 * 3600_000
 
-async function tg<T>(token: string, method: string, body?: unknown): Promise<T> {
+export async function tg<T>(token: string, method: string, body?: unknown, timeoutMs = 15_000): Promise<T> {
   const r = await fetch(`${API}/bot${token}/${method}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body ?? {}),
-    signal: AbortSignal.timeout(15_000),
+    signal: AbortSignal.timeout(timeoutMs),
   })
   const j = (await r.json().catch(() => ({}))) as { ok?: boolean; result?: T; description?: string }
   if (!j.ok) throw new Error(j.description ?? `Telegram answered ${r.status}`)
@@ -20,7 +20,7 @@ async function tg<T>(token: string, method: string, body?: unknown): Promise<T> 
 }
 
 /** Checks the token, finds the chat (the owner must have sent /start to the bot) and saves both. */
-export async function connectTelegram(owner: string, token: string, publicUrl: string, chatId?: string) {
+export async function connectTelegram(owner: string, token: string, chatId?: string) {
   token = token.trim()
   if (!/^\d{5,}:[\w-]{30,}$/.test(token)) throw new Error('That does not look like a bot token (from @BotFather).')
   const me = await tg<{ username: string }>(token, 'getMe')
@@ -31,26 +31,27 @@ export async function connectTelegram(owner: string, token: string, publicUrl: s
     if (!last?.message) throw new Error(`Open @${me.username} in Telegram, send it /start, then press Connect again.`)
     chat = String(last.message.chat.id)
   }
-  const hook = randomHex(16)
-  const secret = randomHex(24)
-  await tg(token, 'setWebhook', { url: `${publicUrl}/api/telegram/${hook}`, secret_token: secret, allowed_updates: ['message'] })
+  // The install asks Telegram for new messages itself, so it needs no public address.
+  await tg(token, 'deleteWebhook').catch(() => {})
+  const seen = await tg<Array<{ update_id: number }>>(token, 'getUpdates', { limit: 100 }).catch(() => [])
+  const offset = seen.length ? Math.max(...seen.map((u) => u.update_id)) + 1 : undefined
   await tg(token, 'sendMessage', { chat_id: chat, text: 'Flop Arena connected. I message you when an agent solves a problem, fails, or runs out of FLOP. Send /help to control your agents.' })
-  db().users[owner].telegram = { tokenEnc: encryptSecret(token), chatId: chat, bot: me.username, hook, secret }
+  db().users[owner].telegram = { tokenEnc: encryptSecret(token), chatId: chat, bot: me.username, offset }
   save()
   return { bot: me.username }
 }
 
 /**
- * Operator shortcut: ARENA_BOT_TOKEN + ARENA_BOT_OWNER (wallet address) + ARENA_BOT_CHAT + PUBLIC_URL connect the owner's
+ * Operator shortcut: ARENA_BOT_TOKEN + ARENA_BOT_OWNER (wallet address) + ARENA_BOT_CHAT connect the owner's
  * bot once at start, so the token never has to be typed into a browser. Skipped when that owner already has a bot.
  */
 export async function bindOwnerBot() {
-  const { ARENA_BOT_TOKEN: token, ARENA_BOT_OWNER: owner, ARENA_BOT_CHAT: chat, PUBLIC_URL: url } = process.env
-  if (!token || !owner || !url) return
+  const { ARENA_BOT_TOKEN: token, ARENA_BOT_OWNER: owner, ARENA_BOT_CHAT: chat } = process.env
+  if (!token || !owner) return
   const addr = owner.toLowerCase()
   if (!db().users[addr] || db().users[addr].telegram) return
   try {
-    const r = await connectTelegram(addr, token, url, chat)
+    const r = await connectTelegram(addr, token, chat)
     console.log(`[telegram] bot @${r.bot} connected for ${addr.slice(0, 8)}`)
   } catch (e) {
     console.warn(`[telegram] could not connect the owner bot: ${(e as Error).message}`)

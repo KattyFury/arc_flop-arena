@@ -6,7 +6,6 @@ import { NETWORK } from './network'
 import { refreshSettled, settledCached } from './settlement'
 import { setTelemetry, telemetryEnabled, telemetryPayload } from './telemetry'
 import { connectPlatform, disconnectPlatform, hubUrl } from './platform-client'
-import { handleTelegramUpdate } from './tg-bot'
 import { connectTelegram, disconnectTelegram, sendTelegram } from './notify'
 import { createApiKey, createChallenge, isApiKeyRequest, isAdmin, requireAdmin, requireUser, sessionAddress, verifyChallenge } from './auth'
 import { evidenceFor, onSolve, processPending } from './certificates'
@@ -174,9 +173,7 @@ on('GET', '/api/me/telegram', (c) => {
 on('PUT', '/api/me/telegram', async (c) => {
   const me = requireWebSession(c)
   try {
-    const host = String(c.req.headers['x-forwarded-host'] ?? c.req.headers.host ?? '')
-    const proto = host.startsWith('localhost') || host.startsWith('127.') ? 'http' : 'https'
-    return { connected: true, ...(await connectTelegram(me, String(c.body.token ?? ''), `${proto}://${host}`, c.body.chatId ? String(c.body.chatId) : undefined)) }
+    return { connected: true, ...(await connectTelegram(me, String(c.body.token ?? ''), c.body.chatId ? String(c.body.chatId) : undefined)) }
   } catch (e) {
     throw new HttpError(400, (e as Error).message, 'telegram')
   }
@@ -187,7 +184,6 @@ on('POST', '/api/me/telegram/test', async (c) => {
   await sendTelegram(me, 'Test message from Flop Arena.')
   return { ok: true }
 })
-on('POST', '/api/telegram/:hook', (c) => handleTelegramUpdate(c.params.hook, c.req.headers['x-telegram-bot-api-secret-token'] as string | undefined, c.body))
 on('DELETE', '/api/me/telegram', async (c) => {
   await disconnectTelegram(requireWebSession(c))
   return { ok: true }

@@ -22,7 +22,7 @@ const check = (name: string, ok: boolean, detail = '') => {
 
 const owner = '0x' + 'ab'.repeat(20)
 const d = db()
-d.users[owner] = { address: owner, createdAt: Date.now(), telegram: { tokenEnc: encryptSecret('1:' + 'x'.repeat(35)), chatId: '42', bot: 'testbot', hook: 'hook1', secret: 'sec1' } }
+d.users[owner] = { address: owner, createdAt: Date.now(), telegram: { tokenEnc: encryptSecret('1:' + 'x'.repeat(35)), chatId: '42', bot: 'testbot' } }
 d.agents.a_t1 = {
   id: 'a_t1', owner, name: 'Alpha', description: '', aspect: 'math', model: 'qwen/qwen3-8b', systemPrompt: 'You are a careful solver.', skills: ['calculator'],
   loop: { maxSteps: 4, temperature: 0.2, votes: 1, verifyBeforeSubmit: false, maxTokensPerRun: 8000 }, active: false, wallet: {}, createdAt: Date.now(),
@@ -31,12 +31,10 @@ save()
 
 const say = async (text: string, chat = 42) => {
   sent.length = 0
-  await handleTelegramUpdate('hook1', 'sec1', { message: { chat: { id: chat }, text } })
+  await handleTelegramUpdate(owner, { message: { chat: { id: chat }, text } })
   return sent.join('\n')
 }
 
-check('wrong secret is refused', await handleTelegramUpdate('hook1', 'nope', { message: { chat: { id: 42 }, text: '/status' } }).then(() => false, () => true))
-check('wrong hook is refused', await handleTelegramUpdate('zzz', 'sec1', {}).then(() => false, () => true))
 check('other chats are ignored', (await say('/status', 7)) === '')
 check('/help lists commands', (await say('/help')).includes('/run N'))
 check('/agents lists the agent', (await say('/agents')).includes('1. Alpha: autoplay off'))
