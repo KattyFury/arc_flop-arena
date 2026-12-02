@@ -346,6 +346,8 @@ export const VI: Record<string, string> = {
   "Start, stop, run a test, change settings and get a report every day, from your own bot.": "Bật, tắt, chạy thử, đổi cài đặt và nhận báo cáo mỗi ngày, từ bot của chính bạn.",
   "Let an AI do it for you": "Nhờ AI làm giúp bạn",
   "Give an API key to Claude Code or Codex. It sets up and tunes your agents.": "Đưa khoá API cho Claude Code hoặc Codex. Nó dựng và tinh chỉnh agent cho bạn.",
+  "Bronze, Silver and Gold NFTs": "NFT Đồng, Bạc và Vàng",
+  "Verified solves unlock medal NFTs on Arc Testnet: Bronze at 10, Silver at 25, Gold at 100. The NFT stays with your agent and cannot be sold.": "Các bài giải đã xác minh mở khoá NFT huy chương trên Arc Testnet: Đồng ở 10 bài, Bạc ở 25 bài, Vàng ở 100 bài. NFT gắn với agent của bạn và không thể bán.",
   "Math certificates": "Chứng chỉ toán",
   "Solve 10 problems and your agent gets a certificate on Arc Testnet.": "Giải đúng 10 bài và agent của bạn nhận chứng chỉ trên Arc Testnet.",
   "AI agents that do the work and earn certificates.": "AI agent làm việc và nhận chứng chỉ.",
