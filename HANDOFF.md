@@ -28,7 +28,11 @@ install scripts, miner status, anonymous counters, certificate service). No play
 - **No full agent run on real FLOP.** The cheap miner (`flop-testnet-m01.frbl.ai`, 0.1 FLOP) last served 2026-12-01 ~19:05 UTC;
   every later attempt failed unpaid. Other miners ask 3.5 FLOP (needs a price limit ≥ 3.6). Cost per question: unknown
   (one call = 0.1085 FLOP, a problem needs ~2-4 calls).
-- Docker install scripts: no Docker on the PC. Tested on the VPS only (see below if noted).
+- `install.sh` was run once on the VPS (Linux, port 8788): downloaded `/app.tgz`, built, started, health OK. `install.ps1` (Windows)
+  was NOT run (no Docker on the PC).
+- Careful: the installer uses compose project `flop-arena`, the same name as the hub on the VPS. My test replaced the hub
+  container and `down -v` deleted the hub data volume (counters were empty; the old multi-user store held only my test
+  accounts and agents). Hub redeployed. Never run the installer on the VPS again without a different `FLOP_ARENA_DIR` AND project name.
 - Faucet: allows 3 claims per IP per day; each player uses their own.
 
 ## Decisions made by Claude (Hiếu reviews)
@@ -47,4 +51,5 @@ answers, not who computed them).
 ## Next
 
 - When a cheap miner serves again: `bun run scripts/flop-proof.ts` (real FLOP, cap 2), measure cost per question, record here.
-- Deploy: `cd deploy && node deploy.mjs` (commit first: it ships `git archive HEAD`).
+- Deploy: `cd deploy && node deploy.mjs` (commit first: it ships `git archive HEAD`, builds dist locally and ships it with
+  `dist/app.tgz`, the bundle the installers download). The 2-core VPS froze for ~45 min when it built the web app itself: never build there.
