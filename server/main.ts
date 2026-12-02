@@ -9,6 +9,7 @@ import { createReadStream, existsSync, statSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { extname, join, resolve, sep } from 'node:path'
 import { handle } from './api'
+import { bindOwnerBot } from './notify'
 import { startScheduler } from './scheduler'
 import { flush } from './store'
 
@@ -97,6 +98,7 @@ createServer((req, res) => {
 }).listen(PORT, HOST, () => {
   console.log(`Flop Arena on http://${HOST}:${PORT}`)
   startScheduler()
+  void bindOwnerBot()
 })
 
 // A dropped chain socket must not take every agent down.

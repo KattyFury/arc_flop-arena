@@ -38,6 +38,23 @@ export async function connectTelegram(owner: string, token: string, publicUrl: s
   return { bot: me.username }
 }
 
+/**
+ * Operator shortcut: ARENA_BOT_TOKEN + ARENA_BOT_OWNER (wallet address) + ARENA_BOT_CHAT + PUBLIC_URL connect the owner's
+ * bot once at start, so the token never has to be typed into a browser. Skipped when that owner already has a bot.
+ */
+export async function bindOwnerBot() {
+  const { ARENA_BOT_TOKEN: token, ARENA_BOT_OWNER: owner, ARENA_BOT_CHAT: chat, PUBLIC_URL: url } = process.env
+  if (!token || !owner || !url) return
+  const addr = owner.toLowerCase()
+  if (!db().users[addr] || db().users[addr].telegram) return
+  try {
+    const r = await connectTelegram(addr, token, url, chat)
+    console.log(`[telegram] bot @${r.bot} connected for ${addr.slice(0, 8)}`)
+  } catch (e) {
+    console.warn(`[telegram] could not connect the owner bot: ${(e as Error).message}`)
+  }
+}
+
 export async function disconnectTelegram(owner: string) {
   const t = db().users[owner]?.telegram
   if (t) await tg(decryptSecret(t.tokenEnc), 'deleteWebhook').catch(() => {})
